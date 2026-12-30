@@ -362,3 +362,88 @@ fn a_sprite_of_sylvia_is_on_the_picture() {
         assert_eq!(seen == Some(0xF800), there, "{name}: {seen:x?}");
     }
 }
+
+/// The first picture of `xnr play`, in 30 messages, whose dot at `at` is
+/// `wanted`, or else the last one: its width and its dots.
+fn picture_with(player: &mut Player, (x, y): (usize, usize), wanted: u16) -> (usize, Vec<u16>) {
+    let mut last = (0, Vec::new());
+    for _ in 0..30 {
+        let (kind, sides, _, body) = player.message();
+        if kind == b"XNRP" {
+            let dots: Vec<u16> = body
+                .chunks(2)
+                .map(|two| u16::from_le_bytes([two[0], two[1]]))
+                .collect();
+            let width = usize::from(sides[0]);
+            let found = dots[y * width + x] == wanted;
+            last = (width, dots);
+            if found {
+                break;
+            }
+        }
+    }
+    last
+}
+
+#[test]
+fn a_model_of_olivia_is_on_the_picture() {
+    // move.b #command,(a0)
+    let command = |number: u16| [0x10BC, number];
+    let program = guest::Code::default()
+        // _SUPER ; lea $EB5000,a0
+        .put(&[0x42A7, 0xFF20, 0x41F9, 0x00EB, 0x5000])
+        // MODEL_UPLOAD of model 5: lea (model,pc),a1 ; move.l a1,4(a0) ;
+        // move.w #5,$A(a0)
+        .to(0x43FA, "model")
+        .put(&[0x2149, 0x0004, 0x317C, 5, 0x000A])
+        .put(&command(0x01))
+        // SET_PROJECTION: centre (32, 32), 32 dots of focal length, near 1.0
+        .put(&[
+            0x317C, 32, 0x0022, 0x317C, 32, 0x0024, 0x317C, 0x2000, 0x0026,
+        ])
+        .put(&[0x217C, 0x0001, 0x0000, 0x002C])
+        .put(&command(0x17))
+        // Matrix 3 moves it 16 units away: move.l #16.0,$1C(a0) ; move.b #3,$C(a0)
+        .put(&[0x217C, 0x0010, 0x0000, 0x001C, 0x117C, 3, 0x000C])
+        .put(&command(0x14))
+        // A view of 64 by 64, CLEAR, DRAW_MODEL, PRESENT, then round for ever
+        .put(&[0x317C, 64, 0x0028, 0x317C, 64, 0x002A])
+        .put(
+            &[
+                command(0x40),
+                command(0x30),
+                command(0x41),
+                [0x60FE, 0x4E71],
+            ]
+            .concat(),
+        )
+        .at("model")
+        // N3DM, 3 vertices, 1 face, and 8 bytes of nothing
+        .put(&[0x4E33, 0x444D, 3, 1, 0, 0, 0, 0])
+        .put(&[0xFFF8, 0xFFF8, 0, 8, 0xFFF8, 0, 0, 8, 0])
+        // 3 corners, shining by itself, green, corners 0, 2 and 1
+        .put(&[0x0301, 0x07E0, 0, 0, 0, 0, 2, 1])
+        .file();
+    for (name, options, there) in [
+        (
+            "olivia-68040",
+            &["--cpu", "68040", "--ext", "olivia"][..],
+            true,
+        ),
+        ("olivia-68000", &["--ext", "sylvia,olivia"][..], true),
+        ("olivia-none", &["--cpu", "68040"][..], false),
+    ] {
+        let mut player = Player::with(&program, name, options, &[]);
+        let (width, dots) = picture_with(&mut player, (32, 40), 0x07E0);
+        let at = |x: usize, y: usize| dots.get(y * width + x).copied();
+        assert_eq!(
+            at(32, 40) == Some(0x07E0),
+            there,
+            "{name}: {:x?}",
+            at(32, 40)
+        );
+        // Outside the triangle there is no green.
+        assert_ne!(at(2, 2), Some(0x07E0), "{name}");
+        assert_ne!(at(60, 40), Some(0x07E0), "{name}");
+    }
+}
