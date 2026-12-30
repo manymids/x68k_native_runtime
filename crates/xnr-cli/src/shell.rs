@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use xnr_iocs::{cells_from_stdout, font_log_line, font_window, load_user_cgrom, FontSource};
 use xnr_kernel::{
-    guest_text, run_scenario_m3, Control, Display, Drive, GuestMemory, Reply, ScriptEnd, Session,
-    StartError, TimePolicy, Typed, Watcher, DRIVES, EXT_DRIVES,
+    guest_text, run_scenario_m3, Control, CpuModel, Display, Drive, GuestMemory, Hardware, Reply,
+    ScriptEnd, Session, StartError, TimePolicy, Typed, Watcher, DRIVES, EXT_DRIVES,
 };
 
 use crate::trace::{Trace, Wanted};
@@ -24,7 +24,9 @@ struct Options {
     drives: Vec<Option<Drive>>,
     policy: TimePolicy,
     memory: Option<GuestMemory>,
-    clock_mhz: u32,
+    /// `None` is the clock of the processor.
+    clock_mhz: Option<u32>,
+    hardware: Hardware,
     devices: Vec<String>,
     trace: Trace,
     /// Somebody who wants to know the calls when there is no trace.
@@ -191,6 +193,31 @@ pub fn clock_mhz(text: &str) -> Result<u32, String> {
     }
 }
 
+/// What `--cpu` has: the processor of the machine.
+pub fn cpu_model(text: &str) -> Result<CpuModel, String> {
+    CpuModel::from_name(text).ok_or_else(|| {
+        let names: Vec<_> = CpuModel::ALL.iter().map(|model| model.name()).collect();
+        format!("--cpu takes one of {}", names.join(", "))
+    })
+}
+
+/// What `--ext` has: engines of X68030 Serenity, `sylvia` and `olivia`, apart
+/// by commas.
+pub fn extensions(text: &str, hardware: &mut Hardware) -> Result<(), String> {
+    for name in text
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        match name.to_ascii_lowercase().as_str() {
+            "sylvia" => hardware.sylvia = true,
+            "olivia" => hardware.olivia = true,
+            _ => return Err(format!("--ext takes sylvia and olivia, not {name}")),
+        }
+    }
+    Ok(())
+}
+
 /// What follows the options goes to `check` before the file of a trace is made.
 /// `logs` is whether the command has a log of its own instead of that file.
 fn options<'a>(
@@ -201,7 +228,8 @@ fn options<'a>(
     let mut font = None;
     let mut policy = TimePolicy::default();
     let mut memory = None;
-    let mut clock = 10u32;
+    let mut clock = None;
+    let mut hardware = Hardware::default();
     let mut drive = None;
     let mut writable = false;
     let mut ext_drives = false;
@@ -248,7 +276,15 @@ fn options<'a>(
                 continue;
             }
             ("--clock", number) => {
-                clock = clock_mhz(number)?;
+                clock = Some(clock_mhz(number)?);
+                continue;
+            }
+            ("--cpu", name) => {
+                hardware.cpu = cpu_model(name)?;
+                continue;
+            }
+            ("--ext", names) => {
+                extensions(names, &mut hardware)?;
                 continue;
             }
             ("--time-policy", name) => {
@@ -309,6 +345,7 @@ fn options<'a>(
         policy,
         memory,
         clock_mhz: clock,
+        hardware,
         devices,
         trace: trace.open()?,
         watcher: None,
@@ -341,7 +378,16 @@ fn session(options: Options, path: Vec<u8>) -> Result<Opened, String> {
     let (trace, control) = (options.trace, Control::default());
     let watcher = trace.watcher().or(options.watcher);
     let memory = options.memory.unwrap_or_default();
-    let made = Session::watched(font, drives, vec![path], devices, &control, watcher, memory);
+    let hardware = (memory, options.hardware);
+    let made = Session::watched_on(
+        font,
+        drives,
+        vec![path],
+        devices,
+        &control,
+        watcher,
+        hardware,
+    );
     let mut session = made.map_err(|error| {
         let message = start_error(&error);
         trace.end("host_error", &message);
@@ -356,7 +402,9 @@ fn session(options: Options, path: Vec<u8>) -> Result<Opened, String> {
         note!("xnr: the driver did not want to stay: {gone}");
     }
     session.set_time_policy(options.policy);
-    session.set_clock_mhz(options.clock_mhz);
+    if let Some(mhz) = options.clock_mhz {
+        session.set_clock_mhz(mhz);
+    }
     Ok((session, options.rest, trace))
 }
 
@@ -503,7 +551,7 @@ pub fn scenario_m3_command(mut args: impl Iterator<Item = String>, usage: &str) 
                 continue;
             }
             // The other options are read later, and this one may stand among these.
-            "--memory" | "--clock" => {
+            "--memory" | "--clock" | "--cpu" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()));
                 continue;
             }

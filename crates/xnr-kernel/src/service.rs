@@ -38,6 +38,9 @@ use crate::watch::Watch;
 /// What `_ROMVER` answers: version 1.1 of 1991-01-11, the ROM of the X68000 XVI,
 /// which M0 has.
 const ROM_VERSION: u32 = 0x1191_0111;
+/// What `_ROMVER` answers on a machine with a 68030 or a 68040: version 1.3
+/// of 1992-11-27, the IPL ROM of the X68030, which has `_SYS_STAT`.
+const ROM_VERSION_030: u32 = 0x1392_1127;
 
 const VERNUM: u32 = 0x3638_0302;
 
@@ -624,7 +627,14 @@ impl P1Service {
             }
             0x81 => self.b_super(cpu, entry),
             0x8E => done(cpu, 0x90),
+            0x8F if cpu.model().is_wide() => done(cpu, ROM_VERSION_030),
             0x8F => done(cpu, ROM_VERSION),
+            // `_SYS_STAT`, which the IPL ROM of the X68030 has and that of the
+            // X68000 does not.
+            0xAC if cpu.model().is_wide() => {
+                let answer = sys_stat(cpu, bus.clock_mhz(), d1, d2);
+                done(cpu, answer)
+            }
             0xA0 => done(cpu, crate::text_conv::sftjis(d1)),
             0xA1 => done(cpu, crate::text_conv::jissft(d1)),
             0xA2 => done(cpu, crate::text_conv::akconv(d1)),
@@ -1914,6 +1924,54 @@ fn read_cstr(bus: &mut RamBus, start: u32) -> Option<Vec<u8>> {
         addr = addr.wrapping_add(1);
     }
     None
+}
+
+/// `_SYS_STAT` of the X68030's IPL ROM, by the mode in D1.
+///
+/// - 0: the processor. Bits 0 to 7 are its number (3 for the 68030, 4 for the
+///   68040), bit 14 is set with an MMU, bit 15 with an FPU, and the high word is
+///   the clock in tenths of a MHz.
+/// - 1: the caches. Bit 0 is the data cache, bit 1 the instruction cache.
+/// - 2: the caches as SRAM says. XNR keeps no such setting, and turns both on.
+/// - 3: clear the caches.
+/// - 4: set the caches from D2, with bits as in mode 1; the answer is as before.
+///
+/// Any other mode is -1.
+fn sys_stat(cpu: &mut M68kCpu, clock_mhz: u32, d1: u32, d2: u32) -> u32 {
+    let model = cpu.model();
+    let caches = |cpu: &M68kCpu| {
+        let (data, instructions) = cpu.caches();
+        u32::from(data) | u32::from(instructions) << 1
+    };
+    match d1 {
+        0 => {
+            let mut answer = u32::from(model.mpu_number());
+            if model.has_mmu() {
+                answer |= 1 << 14;
+            }
+            if model.has_fpu() {
+                answer |= 1 << 15;
+            }
+            answer | (clock_mhz * 10) << 16
+        }
+        1 => caches(cpu),
+        2 => {
+            let before = caches(cpu);
+            cpu.set_caches(true, true);
+            before
+        }
+        3 => {
+            let (data, instructions) = cpu.caches();
+            cpu.set_caches(data, instructions);
+            0
+        }
+        4 => {
+            let before = caches(cpu);
+            cpu.set_caches(d2 & 1 != 0, d2 & 2 != 0);
+            before
+        }
+        _ => u32::MAX,
+    }
 }
 
 #[cfg(test)]

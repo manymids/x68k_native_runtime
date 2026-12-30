@@ -33,9 +33,8 @@ use std::thread;
 use serde_json::Value;
 use xnr_iocs::{cells_from_stdout, font_log_line, font_window, load_user_cgrom, FontSource};
 use xnr_kernel::{
-    boot_m0, boot_m1, compare, run_program_watched_with_steps, run_scenario, Cells, FaultKind,
-    GuestMemory, Kind, M0Error, Observation, Picture, RunError, Snapshot, Snapshots, DRIVES,
-    M0_STEP_LIMIT, REGIONS,
+    boot_m0, boot_m1, compare, run_program_on, run_scenario, Cells, FaultKind, GuestMemory, Kind,
+    M0Error, Observation, Picture, RunError, Snapshot, Snapshots, DRIVES, M0_STEP_LIMIT, REGIONS,
 };
 
 /// The machine is some hundred KB, and more than the first thread of Windows has
@@ -77,13 +76,13 @@ fn command() -> ExitCode {
         Some(other) => {
             note!("xnr: unsupported command: {other}");
             note!(
-                "usage: xnr --version | xnr run FILE [--memory 1-12] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]] | xnr run --mode app-only --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] NAME [ARGUMENTS] | xnr shell --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] | xnr play [--fast] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--call-seconds N] [--memory 1-12] [--path FOLDERS] [--before LINE]... --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr describe --config FILE | xnr invoke --config FILE [--request FILE] | xnr boot --ipl PATH --disk PATH --cgrom PATH [--m1] [--dump-ram PATH] [--dump-tvram PATH] | xnr diff LEFT RIGHT | xnr scenario --ipl PATH --disk PATH --cgrom PATH --script PATH --out DIR [--picture] [--m1] | xnr scenario --m3 --script PATH --out DIR [--picture] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGS]"
+                "usage: xnr --version | xnr run FILE [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]] | xnr run --mode app-only --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] NAME [ARGUMENTS] | xnr shell --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia] [--clock 10-100] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] | xnr play [--fast] [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--clock 10-100] [--path FOLDERS] [--before LINE]... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--call-seconds N] [--memory 1-12] [--path FOLDERS] [--before LINE]... --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr describe --config FILE | xnr invoke --config FILE [--request FILE] | xnr boot --ipl PATH --disk PATH --cgrom PATH [--m1] [--dump-ram PATH] [--dump-tvram PATH] | xnr diff LEFT RIGHT | xnr scenario --ipl PATH --disk PATH --cgrom PATH --script PATH --out DIR [--picture] [--m1] | xnr scenario --m3 --script PATH --out DIR [--picture] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGS]"
             );
             ExitCode::from(2)
         }
         None => {
             note!(
-                "usage: xnr --version | xnr run FILE [--memory 1-12] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]] | xnr run --mode app-only --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] NAME [ARGUMENTS] | xnr shell --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] | xnr play [--fast] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--call-seconds N] [--memory 1-12] [--path FOLDERS] [--before LINE]... --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr describe --config FILE | xnr invoke --config FILE [--request FILE] | xnr boot --ipl PATH --disk PATH --cgrom PATH [--m1] [--dump-ram PATH] [--dump-tvram PATH] | xnr diff LEFT RIGHT | xnr scenario --ipl PATH --disk PATH --cgrom PATH --script PATH --out DIR [--picture] [--m1] | xnr scenario --m3 --script PATH --out DIR [--picture] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGS]"
+                "usage: xnr --version | xnr run FILE [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]] | xnr run --mode app-only --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] NAME [ARGUMENTS] | xnr shell --drive FOLDER|IMAGE [--writable] [--mount B=PATH[:ro|:rw]] [--device 'PATH ARGUMENTS']... [--memory 1-12] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia] [--clock 10-100] [--time-policy accelerated|fidelity] [--cgrom PATH | --font compat|minimal] [--trace FILE] | xnr play [--fast] [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--clock 10-100] [--path FOLDERS] [--before LINE]... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--call-seconds N] [--memory 1-12] [--path FOLDERS] [--before LINE]... --drive FOLDER|IMAGE [--writable] NAME [ARGUMENTS] | xnr describe --config FILE | xnr invoke --config FILE [--request FILE] | xnr boot --ipl PATH --disk PATH --cgrom PATH [--m1] [--dump-ram PATH] [--dump-tvram PATH] | xnr diff LEFT RIGHT | xnr scenario --ipl PATH --disk PATH --cgrom PATH --script PATH --out DIR [--picture] [--m1] | xnr scenario --m3 --script PATH --out DIR [--picture] [--memory 1-12] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--trace FILE] --drive FOLDER|IMAGE [--writable] NAME [ARGS]"
             );
             ExitCode::from(2)
         }
@@ -222,13 +221,14 @@ fn run_command(mut args: impl Iterator<Item = String>) -> ExitCode {
         };
     }
     let Some(file) = first else {
-        note!("usage: xnr run FILE [--memory 1-12] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]]");
+        note!("usage: xnr run FILE [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]]");
         return ExitCode::from(2);
     };
     let mut cgrom = None;
     let mut font = None;
     let mut drive = None;
     let mut memory = GuestMemory::default();
+    let mut hardware = xnr_kernel::Hardware::default();
     let mut steps: u64 = 2_000_000;
     let mut writable = false;
     let mut trace = trace::Wanted::default();
@@ -258,6 +258,15 @@ fn run_command(mut args: impl Iterator<Item = String>) -> ExitCode {
                 Ok(size) => memory = size,
                 Err(message) => return shell::refuse(&message),
             },
+            ("--cpu", Some(name)) => match shell::cpu_model(&name) {
+                Ok(model) => hardware.cpu = model,
+                Err(message) => return shell::refuse(&message),
+            },
+            ("--ext", Some(names)) => {
+                if let Err(message) = shell::extensions(&names, &mut hardware) {
+                    return shell::refuse(&message);
+                }
+            }
             ("--steps", Some(number)) => match number.parse::<u64>().ok().filter(|n| *n > 0) {
                 Some(limit) => steps = limit,
                 None => return shell::refuse("--steps takes a positive integer"),
@@ -265,8 +274,8 @@ fn run_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             ("--cgrom", Some(path)) => cgrom = Some(path),
             ("--font", Some(name)) if name == "compat" => font = Some(FontSource::Compatible),
             ("--font", Some(name)) if name == "minimal" => font = Some(FontSource::Minimal),
-            ("--cgrom" | "--font" | "--drive" | "--memory" | "--steps", _) => {
-                note!("usage: xnr run FILE [--memory 1-12] [--steps N] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]]");
+            ("--cgrom" | "--font" | "--drive" | "--memory" | "--cpu" | "--ext" | "--steps", _) => {
+                note!("usage: xnr run FILE [--memory 1-12] [--cpu MODEL] [--ext sylvia,olivia] [--steps N] [--cgrom PATH | --font compat|minimal] [--drive FOLDER|IMAGE [--writable]] [--trace FILE [--trace-id NAME] [--trace-limit MEGABYTES] [--trace-time]]");
                 return ExitCode::from(2);
             }
             _ => {
@@ -348,14 +357,14 @@ fn run_command(mut args: impl Iterator<Item = String>) -> ExitCode {
         Err(message) => return shell::refuse(&message),
     };
     trace.program(request_id);
-    let ran = run_program_watched_with_steps(
+    let ran = run_program_on(
         &bytes,
         kind,
         font,
         &[],
         drives,
         trace.watcher(),
-        memory,
+        (memory, hardware),
         steps,
     );
     match &ran {

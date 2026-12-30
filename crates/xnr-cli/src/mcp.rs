@@ -1303,7 +1303,9 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--path" => path = args.next(),
             "--before" => before.extend(args.next()),
             // The other options are read later, and this one may stand among these.
-            "--memory" => rest.extend([flag].into_iter().chain(args.next())),
+            "--memory" | "--clock" | "--cpu" | "--ext" => {
+                rest.extend([flag].into_iter().chain(args.next()))
+            }
             "--layers" => {
                 let names = args.next().unwrap_or_default();
                 rules.layers = names.split(',').map(str::to_string).collect();

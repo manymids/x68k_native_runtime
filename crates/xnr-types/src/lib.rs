@@ -28,6 +28,109 @@ impl GuestAddr {
     }
 }
 
+/// The processor of the machine: the X68000's MC68000, or the MC68030 or
+/// MC68040 of an X68030 or an accelerator board.
+///
+/// The X68030 itself has an MC68EC030 (no MMU) with a socket for an MC68882.
+/// The full MC68030 and the MC68040 are the CPUs of accelerator boards. The
+/// numbers in [`CpuModel::mpu_number`] are what the IOCS work keeps at `$0CBC`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CpuModel {
+    /// MC68000. 24 address lines, no coprocessor interface.
+    #[default]
+    Mc68000,
+    /// MC68EC030 as in the X68030: no MMU, no FPU.
+    Mc68ec030,
+    /// MC68EC030 with an MC68882 in the socket of the X68030.
+    Mc68ec030Fpu,
+    /// MC68030 with its MMU, and an MC68882.
+    Mc68030,
+    /// MC68040 with its MMU and FPU.
+    Mc68040,
+}
+
+impl CpuModel {
+    /// Every model, in the order of their names.
+    pub const ALL: [CpuModel; 5] = [
+        CpuModel::Mc68000,
+        CpuModel::Mc68ec030,
+        CpuModel::Mc68ec030Fpu,
+        CpuModel::Mc68030,
+        CpuModel::Mc68040,
+    ];
+
+    /// The name that `--cpu` takes.
+    pub fn name(self) -> &'static str {
+        match self {
+            CpuModel::Mc68000 => "68000",
+            CpuModel::Mc68ec030 => "68ec030",
+            CpuModel::Mc68ec030Fpu => "68ec030+fpu",
+            CpuModel::Mc68030 => "68030",
+            CpuModel::Mc68040 => "68040",
+        }
+    }
+
+    /// The model of a name that `--cpu` takes, with a few other spellings.
+    pub fn from_name(name: &str) -> Option<CpuModel> {
+        let name = name.trim().to_ascii_lowercase();
+        let name = name.strip_prefix("mc").unwrap_or(&name);
+        Some(match name {
+            "68000" | "000" | "x68000" => CpuModel::Mc68000,
+            "68ec030" | "ec030" | "x68030" => CpuModel::Mc68ec030,
+            "68ec030+fpu" | "68ec030+68882" | "x68030+fpu" => CpuModel::Mc68ec030Fpu,
+            "68030" | "030" => CpuModel::Mc68030,
+            "68040" | "040" => CpuModel::Mc68040,
+            _ => return None,
+        })
+    }
+
+    /// What the IOCS work keeps at `$0CBC`: 0 for the 68000, 3 for a 68030,
+    /// 4 for a 68040.
+    pub fn mpu_number(self) -> u8 {
+        match self {
+            CpuModel::Mc68000 => 0,
+            CpuModel::Mc68ec030 | CpuModel::Mc68ec030Fpu | CpuModel::Mc68030 => 3,
+            CpuModel::Mc68040 => 4,
+        }
+    }
+
+    /// Whether floating-point instructions run on the CPU, not as F-line.
+    pub fn has_fpu(self) -> bool {
+        matches!(
+            self,
+            CpuModel::Mc68ec030Fpu | CpuModel::Mc68030 | CpuModel::Mc68040
+        )
+    }
+
+    /// Whether the CPU has an MMU.
+    pub fn has_mmu(self) -> bool {
+        matches!(self, CpuModel::Mc68030 | CpuModel::Mc68040)
+    }
+
+    /// Whether the CPU drives 32 address lines. A 68000 drives 24.
+    pub fn is_wide(self) -> bool {
+        self != CpuModel::Mc68000
+    }
+
+    /// The clock in MHz that the machine has unless it is given one: 10 for
+    /// the X68000, 25 for the X68030 and for the boards.
+    pub fn default_clock_mhz(self) -> u32 {
+        match self {
+            CpuModel::Mc68000 => 10,
+            _ => 25,
+        }
+    }
+
+    /// The address mask of the CPU's own bus.
+    pub fn address_mask(self) -> AddressMask {
+        if self.is_wide() {
+            AddressMask::FULL
+        } else {
+            AddressMask::MC68000
+        }
+    }
+}
+
 /// Address mask of a machine profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AddressMask(pub u32);
@@ -35,6 +138,8 @@ pub struct AddressMask(pub u32);
 impl AddressMask {
     /// MC68000: 24 address lines.
     pub const MC68000: AddressMask = AddressMask(0x00FF_FFFF);
+    /// MC68030 and MC68040: 32 address lines.
+    pub const FULL: AddressMask = AddressMask(0xFFFF_FFFF);
 }
 
 #[cfg(test)]
@@ -47,6 +152,19 @@ mod tests {
             GuestAddr(0x0300_679E).on_bus(AddressMask::MC68000),
             GuestAddr(0x0000_679E)
         );
+    }
+
+    #[test]
+    fn every_cpu_name_reads_back() {
+        for model in CpuModel::ALL {
+            assert_eq!(CpuModel::from_name(model.name()), Some(model));
+        }
+        assert_eq!(CpuModel::from_name("MC68030"), Some(CpuModel::Mc68030));
+        assert_eq!(CpuModel::from_name("68020"), None);
+        assert_eq!(CpuModel::default(), CpuModel::Mc68000);
+        assert_eq!(CpuModel::Mc68040.mpu_number(), 4);
+        assert!(!CpuModel::Mc68ec030.has_fpu());
+        assert!(CpuModel::Mc68ec030Fpu.has_fpu());
     }
 
     #[test]

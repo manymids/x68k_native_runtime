@@ -2,7 +2,8 @@
 //!
 //! Human68k goes through a table at `$1800` for every call. A hook finds a
 //! frame there: the registers D1 to A6 as the caller has them, then SR and PC
-//! of the caller, and on top the address its `RTS` goes to. D0 has the number
+//! of the caller (and from the 68020 on the format word of the F-line
+//! exception), and on top the address its `RTS` goes to. D0 has the number
 //! of the call and A6 its arguments. A hook gives the answer in D0, or goes on
 //! to the routine that was in the table before, with a jump or with a `JSR`.
 //!
@@ -52,6 +53,14 @@ const FRAMES: u32 = 0x0E40;
 const MOST_FRAMES: u16 = 16;
 /// D1 to D7 and A0 to A6.
 const KEPT: usize = 14;
+/// The vector of an F-line opcode, through which every DOS call comes.
+const FLINE_VECTOR: u8 = 11;
+
+/// The vector of the TRAP that a key calls: its number is in the low byte of
+/// what is left to do.
+fn trap_vector(trap: &KeyTrap) -> u8 {
+    trap.state as u8
+}
 
 /// The place of a call. From `$FF80` on are the calls from `$FF50` on again.
 pub(crate) fn routine(low: u8) -> u32 {
@@ -132,9 +141,9 @@ pub(crate) fn enter(cpu: &mut M68kCpu, bus: &mut RamBus, opcode: u16, hook: u32)
     let next = cpu.pc().0;
     let low = opcode as u8;
     cpu.set_sr((caller.sr & 0x0700) | SUPERVISOR | ZERO);
-    let mut sp = cpu.regs().a[7].wrapping_sub(6);
-    bus.write_word(GuestAddr(sp), caller.sr).ok()?;
-    bus.write_long(GuestAddr(sp.wrapping_add(2)), next).ok()?;
+    let mut sp = cpu
+        .push_frame(bus, cpu.regs().a[7], caller.sr, next, FLINE_VECTOR)
+        .ok()?;
     let mut push = |value: u32| {
         sp = sp.wrapping_sub(4);
         bus.write_long(GuestAddr(sp), value).ok()
@@ -161,9 +170,10 @@ pub(crate) fn super_jsr(cpu: &mut M68kCpu, bus: &mut RamBus, args: u32) -> Optio
     let target = bus.read_long(GuestAddr(args)).ok()?;
     let (sr, next) = (cpu.regs().sr, cpu.pc().0);
     cpu.set_sr((sr | SUPERVISOR) & !TRACE);
-    let sp = cpu.regs().a[7].wrapping_sub(10);
-    bus.write_long(GuestAddr(sp.wrapping_add(6)), next).ok()?;
-    bus.write_word(GuestAddr(sp.wrapping_add(4)), sr).ok()?;
+    let frame = cpu
+        .push_frame(bus, cpu.regs().a[7], sr, next, FLINE_VECTOR)
+        .ok()?;
+    let sp = frame.wrapping_sub(4);
     bus.write_long(GuestAddr(sp), JSR_RETURN).ok()?;
     cpu.set_a(7, sp);
     cpu.set_pc(GuestAddr(target));
@@ -179,21 +189,22 @@ pub(crate) fn enter_trap(cpu: &mut M68kCpu, bus: &mut RamBus, trap: KeyTrap) -> 
     let regs = cpu.regs();
     let here = cpu.pc().0;
     cpu.set_sr((regs.sr | SUPERVISOR) & !TRACE);
-    let sp = cpu.regs().a[7].wrapping_sub(14);
+    let vector = trap_vector(&trap);
+    let frame = cpu
+        .push_frame(bus, cpu.regs().a[7], regs.sr, here, vector)
+        .ok()?;
+    let sp = frame.wrapping_sub(8);
     bus.write_long(GuestAddr(sp.wrapping_add(4)), regs.d[0])
         .ok()?;
-    bus.write_word(GuestAddr(sp.wrapping_add(8)), regs.sr)
-        .ok()?;
-    bus.write_long(GuestAddr(sp.wrapping_add(10)), here).ok()?;
     call_trap(cpu, bus, trap, sp)
 }
 
 /// Call the routine, with the state of its key at `sp`.
 fn call_trap(cpu: &mut M68kCpu, bus: &mut RamBus, trap: KeyTrap, sp: u32) -> Option<()> {
     bus.write_long(GuestAddr(sp), trap.state).ok()?;
-    let frame = sp.wrapping_sub(6);
-    bus.write_word(GuestAddr(frame), cpu.regs().sr).ok()?;
-    bus.write_long(GuestAddr(frame.wrapping_add(2)), KEY_RETURN)
+    let vector = trap_vector(&trap);
+    let frame = cpu
+        .push_frame(bus, sp, cpu.regs().sr, KEY_RETURN, vector)
         .ok()?;
     cpu.set_a(7, frame);
     cpu.set_d(0, trap.d0);
@@ -260,11 +271,10 @@ fn leave(cpu: &mut M68kCpu, bus: &mut RamBus, sp: u32) -> Option<()> {
         }
         at = at.wrapping_add(4);
     }
-    let sr = bus.read_word(GuestAddr(at)).ok()?;
-    let next = bus.read_long(GuestAddr(at.wrapping_add(2))).ok()?;
+    let (sr, next, above) = cpu.pop_frame(bus, at)?;
     // The frame is on this stack, whichever the caller was on.
     cpu.set_sr(cpu.regs().sr | SUPERVISOR);
-    cpu.set_a(7, at.wrapping_add(6));
+    cpu.set_a(7, above);
     cpu.set_sr(sr);
     cpu.set_pc(GuestAddr(next));
     Some(())

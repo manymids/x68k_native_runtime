@@ -7,8 +7,8 @@
 
 use xnr_cpu::M68kCpu;
 use xnr_iocs::FontSource;
-use xnr_machine::{GuestMemory, TimePolicy};
-use xnr_types::GuestAddr;
+use xnr_machine::{GuestMemory, Hardware, TimePolicy};
+use xnr_types::{CpuModel, GuestAddr};
 
 use crate::dos::Dos;
 use crate::drive::Drive;
@@ -48,6 +48,10 @@ pub struct Session {
     machine: Started,
     font: FontSource,
     memory: GuestMemory,
+    /// The processor and the engines, which a machine made afresh has again.
+    hardware: Hardware,
+    /// The clock that the host chose, which a machine made afresh has again.
+    clock_mhz: Option<u32>,
     variables: Vec<Vec<u8>>,
     drivers: Vec<String>,
     /// The drivers that did not want to stay, and what all of them wrote.
@@ -181,7 +185,22 @@ impl Session {
         watcher: Option<(Watcher, bool)>,
         memory: GuestMemory,
     ) -> Result<Self, StartError> {
-        let mut machine = start_empty(font.clone(), drives, &variables, memory)?;
+        let hardware = (memory, Hardware::default());
+        Self::watched_on(font, drives, variables, drivers, control, watcher, hardware)
+    }
+
+    /// [`Session::watched`] on a machine with this processor. The drivers are
+    /// loaded on it too.
+    pub fn watched_on(
+        font: FontSource,
+        drives: Vec<Option<Drive>>,
+        variables: Vec<Vec<u8>>,
+        drivers: Vec<String>,
+        control: &Control,
+        watcher: Option<(Watcher, bool)>,
+        (memory, hardware): (GuestMemory, Hardware),
+    ) -> Result<Self, StartError> {
+        let mut machine = start_empty(font.clone(), drives, &variables, memory, hardware)?;
         machine.service.watch = watcher.map(|(tell, timed)| Watch::new(tell, timed));
         let start = machine.bus.elapsed();
         machine.service.watch(control, start);
@@ -196,6 +215,8 @@ impl Session {
             machine,
             font,
             memory,
+            hardware,
+            clock_mhz: None,
             variables,
             drivers,
             gone,
@@ -382,7 +403,7 @@ impl Session {
         let Started {
             cpu, bus, service, ..
         } = &mut self.machine;
-        *cpu = M68kCpu::new();
+        *cpu = M68kCpu::for_bus(bus);
         crate::run::set_stacks(cpu);
         let done = driver::refresh_all(service, cpu, bus);
         // What a driver writes here is nobody's output.
@@ -400,7 +421,7 @@ impl Session {
                 .map_err(|_| RunError::Boot(AccessError::Range))?;
         }
         // The stacks of the root process, as at the start.
-        *cpu = M68kCpu::new();
+        *cpu = M68kCpu::for_bus(bus);
         crate::run::set_stacks(cpu);
         let now = service.now(bus);
         let Some(dos) = service.dos_mut() else {
@@ -431,9 +452,18 @@ impl Session {
         let drives = drives.unwrap_or_default();
         let policy = self.machine.service.policy;
         let watch = self.machine.service.watch.take();
-        match start_empty(self.font.clone(), drives, &self.variables, self.memory) {
+        match start_empty(
+            self.font.clone(),
+            drives,
+            &self.variables,
+            self.memory,
+            self.hardware,
+        ) {
             Ok(mut machine) => {
                 machine.service.policy = policy;
+                if let Some(mhz) = self.clock_mhz {
+                    machine.bus.set_clock_mhz(mhz);
+                }
                 machine.service.watch = watch;
                 self.machine = machine;
                 self.unloaded = true;
@@ -478,7 +508,23 @@ impl Session {
 
     /// Set the CPU operating clock in MHz (10..=100, default 10).
     pub fn set_clock_mhz(&mut self, mhz: u32) {
+        self.clock_mhz = Some(mhz);
         self.machine.bus.set_clock_mhz(mhz);
+    }
+
+    /// The processor of the machine.
+    pub fn cpu_model(&self) -> CpuModel {
+        self.hardware.cpu
+    }
+
+    /// The processor and the engines of the machine.
+    pub fn hardware(&self) -> Hardware {
+        self.hardware
+    }
+
+    /// The clock of the machine in MHz.
+    pub fn clock_mhz(&self) -> u32 {
+        self.machine.bus.clock_mhz()
     }
 
     /// Enable the opt-in virtual character device `XNRSVC` (disabled in base profile).

@@ -46,6 +46,8 @@ struct Recipe {
     path: Option<String>,
     before: Vec<String>,
     devices: Vec<String>,
+    /// `--cpu` and `--ext`, each with its value.
+    machine: Vec<String>,
     memory_mb: Option<u32>,
     clock_mhz: Option<u32>,
     /// The letter, and the name in the folder of the software.
@@ -298,6 +300,7 @@ impl Chosen {
             path: recipe.path.clone(),
             before: recipe.before.clone(),
             devices: recipe.devices.clone(),
+            machine: recipe.machine.clone(),
             drives,
             own_font,
         })
@@ -338,6 +341,7 @@ fn read_recipe(game: &str, has: impl Fn(&str) -> bool, disk: String) -> Result<R
         path: None,
         before: Vec::new(),
         devices: Vec::new(),
+        machine: Vec::new(),
         memory_mb: None,
         clock_mhz: None,
         drives: vec![('A', disk, DriveAccess::Rw)],
@@ -345,7 +349,7 @@ fn read_recipe(game: &str, has: impl Fn(&str) -> bool, disk: String) -> Result<R
     let mut lines = lines.into_iter();
     while let Some(flag) = lines.next() {
         if ![
-            "--path", "--before", "--device", "--memory", "--clock", "--mount",
+            "--path", "--before", "--device", "--memory", "--clock", "--mount", "--cpu", "--ext",
         ]
         .contains(&flag)
         {
@@ -370,6 +374,9 @@ fn read_recipe(game: &str, has: impl Fn(&str) -> bool, disk: String) -> Result<R
             "--device" => recipe.devices.push(value.to_string()),
             "--memory" => recipe.memory_mb = Some(number(1, 12)?),
             "--clock" => recipe.clock_mhz = Some(number(10, 100)?),
+            "--cpu" | "--ext" => recipe
+                .machine
+                .extend([flag.to_string(), value.trim().to_string()]),
             _ => {
                 let drive = read_mount(value)?;
                 if recipe.drives.iter().any(|(letter, ..)| *letter == drive.0) {

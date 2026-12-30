@@ -3,12 +3,19 @@
 //! `step` returns TRAP #15 and F-line opcodes before the core takes their
 //! vectors (ADR-004). Other instructions, including bus errors raised by
 //! [`RamBus`], run inside the core.
+//!
+//! The core runs as the processor that [`CpuModel`] names. A wide model (68030,
+//! 68040) drives 32 address lines; this adapter answers a bus error for an
+//! access above `$00FFFFFF`, where the X68030 has no memory without a board.
+//! [`RamBus`] keeps its 24 lines for the host's own accesses. From the 68020 on
+//! an exception frame has a format word after the PC; [`M68kCpu::push_frame`]
+//! and [`M68kCpu::pop_frame`] write and read the frame of the model.
 
 use m68k::core::memory::{BusFault, BusFaultKind};
 use m68k::{AddressBus, CpuCore, CpuType, CycleBatchControl, CycleBatchExit, CycleBoundaryEvent};
 use xnr_machine::{BusError, RamBus};
 use xnr_types::keep::{shape_of, Broken, Keep, Source};
-use xnr_types::GuestAddr;
+use xnr_types::{CpuModel, GuestAddr};
 
 /// Data and address registers plus the status register, as read from the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,31 +64,152 @@ pub enum GatewayCall {
     Fline { opcode: u16 },
 }
 
-/// 68000 core bound to [`RamBus`].
+/// 68000-family core bound to [`RamBus`].
 pub struct M68kCpu {
     core: CpuCore,
+    model: CpuModel,
+}
+
+/// The type of the core that a model is.
+fn core_type(model: CpuModel) -> CpuType {
+    match model {
+        CpuModel::Mc68000 => CpuType::M68000,
+        CpuModel::Mc68ec030 | CpuModel::Mc68ec030Fpu => CpuType::M68EC030,
+        CpuModel::Mc68030 => CpuType::M68030,
+        CpuModel::Mc68040 => CpuType::M68040,
+    }
 }
 
 impl M68kCpu {
+    /// An MC68000.
     pub fn new() -> Self {
+        Self::with_model(CpuModel::Mc68000)
+    }
+
+    pub fn with_model(model: CpuModel) -> Self {
         let mut core = CpuCore::new();
-        core.set_cpu_type(CpuType::M68000);
-        Self { core }
+        core.set_cpu_type(core_type(model));
+        // The 040 has its FPU inside; for a 68030 it is the MC68882.
+        core.fpu_present = model.has_fpu();
+        Self { core, model }
+    }
+
+    /// A fresh CPU of the model that drives `bus`.
+    pub fn for_bus(bus: &RamBus) -> Self {
+        Self::with_model(bus.cpu_model())
+    }
+
+    pub fn model(&self) -> CpuModel {
+        self.model
+    }
+
+    /// Bytes of the frame of an ordinary exception: 6 on the 68000, 8 (with
+    /// the format word) from the 68020 on.
+    pub fn frame_len(&self) -> u32 {
+        if self.model.is_wide() {
+            8
+        } else {
+            6
+        }
+    }
+
+    /// Write the frame of an ordinary exception (format 0 from the 68020 on)
+    /// below `sp`, for `vector`, and give the new stack pointer. The stack
+    /// pointer of the CPU is not changed.
+    pub fn push_frame(
+        &self,
+        bus: &mut RamBus,
+        sp: u32,
+        sr: u16,
+        pc: u32,
+        vector: u8,
+    ) -> Result<u32, BusError> {
+        let at = sp.wrapping_sub(self.frame_len());
+        bus.write_word(GuestAddr(at), sr)?;
+        bus.write_long(GuestAddr(at.wrapping_add(2)), pc)?;
+        if self.model.is_wide() {
+            let word = u16::from(vector) * 4;
+            bus.write_word(GuestAddr(at.wrapping_add(6)), word)?;
+        }
+        Ok(at)
+    }
+
+    /// Read the frame at `sp` as `RTE` reads it: SR, PC and the stack pointer
+    /// above the frame. `None` for a format that `RTE` would not take.
+    pub fn pop_frame(&self, bus: &mut RamBus, sp: u32) -> Option<(u16, u32, u32)> {
+        let sr = bus.read_word(GuestAddr(sp)).ok()?;
+        let pc = bus.read_long(GuestAddr(sp.wrapping_add(2))).ok()?;
+        if !self.model.is_wide() {
+            return Some((sr, pc, sp.wrapping_add(6)));
+        }
+        let format = bus.read_word(GuestAddr(sp.wrapping_add(6))).ok()? >> 12;
+        let len = frame_bytes(self.model, format)?;
+        Some((sr, pc, sp.wrapping_add(len)))
     }
 
     pub fn reset(&mut self, bus: &mut RamBus) {
-        self.core.reset(&mut CoreBus(bus));
+        let wide = self.model.is_wide();
+        self.core.reset(&mut CoreBus(bus, wide));
+    }
+
+    /// Caches that the guest asked to clear (CACR strobes, CINV, CPUSH) since
+    /// the last call. The core reads memory through the bus every time, so
+    /// there is nothing to clear; the value is for a host that looks.
+    pub fn take_cache_clears(&mut self) -> u32 {
+        std::mem::take(&mut self.core.cacr_pending_ops)
+    }
+
+    /// The cache control register as the guest last wrote it.
+    pub fn cacr(&self) -> u32 {
+        self.core.cacr
+    }
+
+    /// Whether the data and the instruction cache are on, from CACR.
+    pub fn caches(&self) -> (bool, bool) {
+        let cacr = self.core.cacr;
+        match self.model {
+            CpuModel::Mc68000 => (false, false),
+            CpuModel::Mc68040 => (cacr & CACR_040_DC != 0, cacr & CACR_040_IC != 0),
+            _ => (cacr & CACR_030_ED != 0, cacr & CACR_030_EI != 0),
+        }
+    }
+
+    /// Turn the caches on or off, as `MOVEC` to CACR does. The caches are
+    /// cleared too. A 68000 has none.
+    pub fn set_caches(&mut self, data: bool, instructions: bool) {
+        let (dc, ic, clear) = match self.model {
+            CpuModel::Mc68000 => return,
+            CpuModel::Mc68040 => (CACR_040_DC, CACR_040_IC, 0),
+            _ => (CACR_030_ED, CACR_030_EI, CACR_030_CD | CACR_030_CI),
+        };
+        let mut cacr = self.core.cacr & !(dc | ic);
+        if data {
+            cacr |= dc;
+        }
+        if instructions {
+            cacr |= ic;
+        }
+        self.core.cacr = cacr;
+        self.core.cacr_pending_ops |= clear;
     }
 
     pub fn step(&mut self, bus: &mut RamBus) -> RunExit {
         let level = bus.pending_interrupt().unwrap_or(0);
+        if let Some(call) = self.user_dos_call(bus, level) {
+            return RunExit::Gateway(call);
+        }
+        if let Some(cycles) = self.user_move_from_sr(bus, level) {
+            bus.advance_mfp(cycles);
+            return RunExit::Stepped { cycles };
+        }
         self.core.set_irq(level);
         // C68k checks the interrupt at the start of a slice, before the next
         // instruction. `step` checks at the end, which lets one more
         // instruction run after the timer has already expired.
         let mut instruction_cycles = None;
+        let wide = self.model.is_wide();
         let batch = self.core.run_for_cycles_with_boundary_hook(
-            &mut CoreBus(bus),
+            &mut CoreBus(bus, wide),
             1_000_000,
             |_cpu, _bus, event| {
                 if let CycleBoundaryEvent::Instruction { cycles } = event {
@@ -124,6 +252,122 @@ impl M68kCpu {
             bus.advance_mfp(cycles);
         }
         exit
+    }
+
+    /// From the 68020 on, `$FF00` to `$FF7F` are cpSAVE and cpRESTORE of
+    /// coprocessor 7, which are privileged: in the user state the CPU takes the
+    /// privilege violation and not the F-line exception. Human68k for the
+    /// X68030 takes such a word as the DOS call it is, and so does this. The
+    /// call is the next instruction unless an interrupt comes first.
+    fn user_dos_call(&mut self, bus: &mut RamBus, level: u8) -> Option<GatewayCall> {
+        let sr = self.core.get_sr();
+        let masked = level <= ((sr >> 8) & 7) as u8 && level != 7;
+        if !self.model.is_wide() || sr & 0x2000 != 0 || !masked || self.core.is_stopped() {
+            return None;
+        }
+        let pc = self.core.pc;
+        if pc > 0x00FF_FFFF || pc & 1 != 0 {
+            return None;
+        }
+        let opcode = bus.read_word(GuestAddr(pc)).ok()?;
+        if opcode & 0xFF80 != 0xFF00 {
+            return None;
+        }
+        self.core.ppc = pc;
+        self.set_pc(GuestAddr(pc.wrapping_add(2)));
+        Some(fline(opcode))
+    }
+
+    /// From the 68010 on, `MOVE SR,<ea>` is privileged. Programs for the
+    /// X68000 use it in the user state, and a wide model runs it here as the
+    /// 68000 does, for them to go on. A form that this does not know goes to
+    /// the core, which takes the privilege violation.
+    fn user_move_from_sr(&mut self, bus: &mut RamBus, level: u8) -> Option<i32> {
+        let sr = self.core.get_sr();
+        let masked = level <= ((sr >> 8) & 7) as u8 && level != 7;
+        if !self.model.is_wide() || sr & 0x2000 != 0 || !masked || self.core.is_stopped() {
+            return None;
+        }
+        let pc = self.core.pc;
+        if pc > 0x00FF_FFFF || pc & 1 != 0 {
+            return None;
+        }
+        let opcode = bus.read_word(GuestAddr(pc)).ok()?;
+        if opcode & 0xFFC0 != 0x40C0 {
+            return None;
+        }
+        let (mode, reg) = ((opcode >> 3) & 7, usize::from(opcode & 7));
+        let word = |bus: &mut RamBus, at: u32| bus.read_word(GuestAddr(at)).ok();
+        let mut next = pc.wrapping_add(2);
+        let target = match mode {
+            0 => None,
+            2 => Some(self.core.a(reg)),
+            3 => Some(self.core.a(reg)),
+            4 => Some(self.core.a(reg).wrapping_sub(2)),
+            5 => {
+                let offset = word(bus, next)? as i16 as i32;
+                next = next.wrapping_add(2);
+                Some(self.core.a(reg).wrapping_add(offset as u32))
+            }
+            6 => {
+                let brief = word(bus, next)?;
+                // The full format of the 68020 is left to the core.
+                if brief & 0x0100 != 0 {
+                    return None;
+                }
+                next = next.wrapping_add(2);
+                let index_reg = usize::from((brief >> 12) & 7);
+                let index = if brief & 0x8000 != 0 {
+                    self.core.a(index_reg)
+                } else {
+                    self.core.d(index_reg)
+                };
+                let index = if brief & 0x0800 != 0 {
+                    index
+                } else {
+                    index as u16 as i16 as i32 as u32
+                };
+                let scaled = index.wrapping_shl(u32::from((brief >> 9) & 3));
+                let base = self
+                    .core
+                    .a(reg)
+                    .wrapping_add(brief as u8 as i8 as i32 as u32);
+                Some(base.wrapping_add(scaled))
+            }
+            7 if reg == 0 => {
+                let at = word(bus, next)? as i16 as i32 as u32;
+                next = next.wrapping_add(2);
+                Some(at)
+            }
+            7 if reg == 1 => {
+                let high = u32::from(word(bus, next)?);
+                let low = u32::from(word(bus, next.wrapping_add(2))?);
+                next = next.wrapping_add(4);
+                Some(high << 16 | low)
+            }
+            _ => return None,
+        };
+        match target {
+            None => {
+                let d = self.core.d(reg);
+                self.core.set_d(reg, (d & 0xFFFF_0000) | u32::from(sr));
+            }
+            Some(at) => {
+                // A fault is left to the core, which takes the exception.
+                if at > 0x00FF_FFFF || at & 1 != 0 {
+                    return None;
+                }
+                bus.write_word(GuestAddr(at), sr).ok()?;
+                match mode {
+                    3 => self.core.set_a(reg, at.wrapping_add(2)),
+                    4 => self.core.set_a(reg, at),
+                    _ => {}
+                }
+            }
+        }
+        self.core.ppc = pc;
+        self.set_pc(GuestAddr(next));
+        Some(if mode == 0 { 4 } else { 8 })
     }
 
     pub fn pc(&self) -> GuestAddr {
@@ -182,20 +426,25 @@ impl M68kCpu {
 
     /// Unrecognized F-line. Rewinds to the opcode and takes vector 11.
     pub fn take_fline_exception(&mut self, bus: &mut RamBus) -> i32 {
-        self.core.take_fline_exception(&mut CoreBus(bus))
+        let wide = self.model.is_wide();
+        self.core.take_fline_exception(&mut CoreBus(bus, wide))
     }
 
     /// TRAP #n after `step` stopped in front of it. The core refills the prefetch.
     pub fn take_trap(&mut self, bus: &mut RamBus, number: u8) -> i32 {
-        self.core.take_trap_exception(&mut CoreBus(bus), number)
+        let wide = self.model.is_wide();
+        self.core
+            .take_trap_exception(&mut CoreBus(bus, wide), number)
     }
 
     pub fn take_aline_exception(&mut self, bus: &mut RamBus) -> i32 {
-        self.core.take_aline_exception(&mut CoreBus(bus))
+        let wide = self.model.is_wide();
+        self.core.take_aline_exception(&mut CoreBus(bus, wide))
     }
 
     pub fn take_illegal_exception(&mut self, bus: &mut RamBus) -> i32 {
-        self.core.take_illegal_exception(&mut CoreBus(bus))
+        let wide = self.model.is_wide();
+        self.core.take_illegal_exception(&mut CoreBus(bus, wide))
     }
 
     pub fn address_mask(&self) -> u32 {
@@ -213,10 +462,11 @@ impl Keep for M68kCpu {
     fn restore(&mut self, from: &mut Source) -> Result<(), Broken> {
         let text: Vec<u8> = from.read()?;
         let core: CpuCore = serde_json::from_slice(&text).map_err(|_| Broken)?;
-        if core.cpu_type != CpuType::M68000 {
+        if core.cpu_type != core_type(self.model) {
             return Err(Broken);
         }
         self.core = core;
+        self.core.fpu_present = self.model.has_fpu();
         Ok(())
     }
 
@@ -240,7 +490,48 @@ fn fline(opcode: u16) -> GatewayCall {
     }
 }
 
-struct CoreBus<'a>(&'a mut RamBus);
+/// CACR of the 68030: enable instruction cache, clear it, enable data cache,
+/// clear it.
+const CACR_030_EI: u32 = 1 << 0;
+const CACR_030_CI: u32 = 1 << 3;
+const CACR_030_ED: u32 = 1 << 8;
+const CACR_030_CD: u32 = 1 << 11;
+/// CACR of the 68040: enable instruction cache, enable data cache.
+const CACR_040_IC: u32 = 1 << 15;
+const CACR_040_DC: u32 = 1 << 31;
+
+/// Bytes of a frame of `format`, the high 4 bits of the format word. Formats
+/// that a model does not write are refused, as `RTE` refuses them.
+fn frame_bytes(model: CpuModel, format: u16) -> Option<u32> {
+    let is_040 = model == CpuModel::Mc68040;
+    Some(match format {
+        0x0 | 0x1 => 8,
+        0x2 => 12,
+        0x3 if is_040 => 12,
+        0x7 if is_040 => 60,
+        0x9 if !is_040 => 20,
+        0xA if !is_040 => 32,
+        0xB if !is_040 => 92,
+        _ => return None,
+    })
+}
+
+/// The bus as the core sees it. With 32 address lines, what lies above the
+/// 16 MiB of the X68000 map is a bus error.
+struct CoreBus<'a>(&'a mut RamBus, bool);
+
+impl CoreBus<'_> {
+    fn reach(&mut self, address: u32) -> Result<(), BusFault> {
+        if self.1 && address > 0x00FF_FFFF {
+            self.0.note_fault(address);
+            return Err(BusFault {
+                kind: BusFaultKind::BusError,
+                address,
+            });
+        }
+        Ok(())
+    }
+}
 
 fn noted(bus: &mut RamBus, err: BusError) -> BusFault {
     bus.note_fault(err.address.0);
@@ -293,36 +584,42 @@ impl AddressBus for CoreBus<'_> {
     }
 
     fn try_read_byte(&mut self, address: u32) -> Result<u8, BusFault> {
+        self.reach(address)?;
         self.0
             .read_byte(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_word(&mut self, address: u32) -> Result<u16, BusFault> {
+        self.reach(address)?;
         self.0
             .read_word(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_long(&mut self, address: u32) -> Result<u32, BusFault> {
+        self.reach(address)?;
         self.0
             .read_long(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_byte(&mut self, address: u32, value: u8) -> Result<(), BusFault> {
+        self.reach(address)?;
         self.0
             .write_byte(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_word(&mut self, address: u32, value: u16) -> Result<(), BusFault> {
+        self.reach(address)?;
         self.0
             .write_word(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_long(&mut self, address: u32, value: u32) -> Result<(), BusFault> {
+        self.reach(address)?;
         self.0
             .write_long(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
@@ -657,5 +954,192 @@ mod tests {
         assert!(first.contains(&0x00FF_1E10));
         assert!(first.contains(&0x0000_E2F4));
         let _ = (stopped, regs, steps);
+    }
+    fn boot_as(model: CpuModel, code_at: u32, words: &[u16]) -> (M68kCpu, RamBus) {
+        let mut bus = RamBus::new(0x1_0000, xnr_types::AddressMask::MC68000);
+        bus.set_cpu_model(model);
+        bus.write_long(GuestAddr(0), 0x0000_8000).unwrap();
+        bus.write_long(GuestAddr(4), code_at).unwrap();
+        for (i, word) in words.iter().enumerate() {
+            bus.write_word(GuestAddr(code_at + (i as u32) * 2), *word)
+                .unwrap();
+        }
+        let mut cpu = M68kCpu::for_bus(&bus);
+        cpu.reset(&mut bus);
+        (cpu, bus)
+    }
+
+    const WIDE: [CpuModel; 4] = [
+        CpuModel::Mc68ec030,
+        CpuModel::Mc68ec030Fpu,
+        CpuModel::Mc68030,
+        CpuModel::Mc68040,
+    ];
+
+    #[test]
+    fn a_wide_model_has_32_address_lines() {
+        for model in WIDE {
+            assert_eq!(M68kCpu::with_model(model).address_mask(), 0xFFFF_FFFF);
+            assert_eq!(M68kCpu::with_model(model).frame_len(), 8);
+        }
+        assert_eq!(M68kCpu::new().frame_len(), 6);
+    }
+
+    #[test]
+    fn above_16_mib_a_wide_model_takes_the_bus_error() {
+        // MOVE.B $01000000.L, D0: on the 68000 it is $000000.
+        for model in WIDE {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x1039, 0x0100, 0x0000]);
+            bus.write_long(GuestAddr(8), 0x3000).unwrap();
+            cpu.set_sr(0x2700);
+            let exit = cpu.step(&mut bus);
+            assert!(
+                matches!(exit, RunExit::Stepped { .. }),
+                "{model:?} {exit:?}"
+            );
+            assert_eq!(cpu.pc(), GuestAddr(0x3000), "{model:?}");
+        }
+        let (mut cpu, mut bus) = boot(0x400, &[0x1039, 0x0100, 0x0000]);
+        bus.write_long(GuestAddr(8), 0x3000).unwrap();
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        assert_eq!(cpu.pc(), GuestAddr(0x0406));
+    }
+
+    /// FMOVE.L #2,FP0; FADD.L #3,FP0; FMOVE.L FP0,D0.
+    const FPU_SUM: [u16; 10] = [
+        0xF23C, 0x4000, 0x0000, 0x0002, 0xF23C, 0x4022, 0x0000, 0x0003, 0xF200, 0x6000,
+    ];
+
+    #[test]
+    fn the_fpu_runs_on_a_model_that_has_one() {
+        for model in [CpuModel::Mc68ec030Fpu, CpuModel::Mc68030, CpuModel::Mc68040] {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &FPU_SUM);
+            for _ in 0..3 {
+                let exit = cpu.step(&mut bus);
+                assert!(
+                    matches!(exit, RunExit::Stepped { .. }),
+                    "{model:?} {exit:?}"
+                );
+            }
+            assert_eq!(cpu.regs().d[0], 5, "{model:?}");
+        }
+    }
+
+    #[test]
+    fn without_an_fpu_its_words_are_f_line() {
+        for model in [CpuModel::Mc68000, CpuModel::Mc68ec030] {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &FPU_SUM);
+            assert_eq!(
+                cpu.step(&mut bus),
+                RunExit::Gateway(GatewayCall::Fline { opcode: 0xF23C }),
+                "{model:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dos_calls_are_calls_in_either_state_on_every_model() {
+        // $FF30 is cpSAVE of coprocessor 7 from the 68020 on, and privileged.
+        for model in CpuModel::ALL {
+            for sr in [0x0000, 0x2000] {
+                let (mut cpu, mut bus) = boot_as(model, 0x400, &[0xFF30, 0xFF09, 0xFE22]);
+                bus.write_long(GuestAddr(0x20), 0x3000).unwrap();
+                cpu.set_sr(sr);
+                for opcode in [0xFF30, 0xFF09] {
+                    assert_eq!(
+                        cpu.step(&mut bus),
+                        RunExit::Gateway(GatewayCall::Dos { opcode }),
+                        "{model:?} sr {sr:04X}"
+                    );
+                }
+                assert_eq!(cpu.previous_pc(), 0x402, "{model:?}");
+                assert_eq!(cpu.pc(), GuestAddr(0x404), "{model:?}");
+                assert_eq!(
+                    cpu.step(&mut bus),
+                    RunExit::Gateway(GatewayCall::Fe { opcode: 0xFE22 }),
+                    "{model:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn move_from_sr_in_the_user_state_runs_as_on_the_68000() {
+        // MOVE.W SR,D1; MOVE.W SR,-(A7); MOVE.W SR,$2000.W; MOVE.W SR,4(A0,D2.W)
+        let words = [0x40C1, 0x40E7, 0x40F8, 0x2000, 0x40F0, 0x2004];
+        for model in CpuModel::ALL {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &words);
+            cpu.set_sr(0x0000);
+            cpu.set_sr(0x0015);
+            cpu.set_a(7, 0x7000);
+            cpu.set_a(0, 0x2100);
+            cpu.set_d(2, 0x0010);
+            cpu.set_d(1, 0x1234_5678);
+            for _ in 0..4 {
+                let exit = cpu.step(&mut bus);
+                assert!(
+                    matches!(exit, RunExit::Stepped { .. }),
+                    "{model:?} {exit:?}"
+                );
+            }
+            assert_eq!(cpu.regs().d[1], 0x1234_0015, "{model:?}");
+            assert_eq!(cpu.regs().a[7], 0x6FFE, "{model:?}");
+            assert_eq!(bus.read_word(GuestAddr(0x6FFE)).unwrap(), 0x0015);
+            assert_eq!(bus.read_word(GuestAddr(0x2000)).unwrap(), 0x0015);
+            assert_eq!(bus.read_word(GuestAddr(0x2114)).unwrap(), 0x0015);
+            assert_eq!(cpu.pc(), GuestAddr(0x40C), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn rte_takes_the_frame_that_push_frame_wrote() {
+        for model in CpuModel::ALL {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x4E73]);
+            cpu.set_sr(0x2700);
+            let sp = cpu
+                .push_frame(&mut bus, 0x7000, 0x0004, 0x1234, 11)
+                .unwrap();
+            assert_eq!(0x7000 - sp, cpu.frame_len());
+            assert_eq!(cpu.pop_frame(&mut bus, sp), Some((0x0004, 0x1234, 0x7000)));
+            cpu.set_a(7, sp);
+            let exit = cpu.step(&mut bus);
+            assert!(
+                matches!(exit, RunExit::Stepped { .. }),
+                "{model:?} {exit:?}"
+            );
+            assert_eq!(cpu.pc(), GuestAddr(0x1234), "{model:?}");
+            assert_eq!(cpu.regs().sr, 0x0004, "{model:?}");
+            assert_eq!(cpu.usp(), cpu.regs().a[7]);
+            cpu.set_sr(0x2000);
+            assert_eq!(cpu.regs().a[7], 0x7000, "{model:?}");
+        }
+    }
+
+    #[test]
+    fn the_caches_follow_cacr() {
+        for model in WIDE {
+            let mut cpu = M68kCpu::with_model(model);
+            assert_eq!(cpu.caches(), (false, false));
+            cpu.set_caches(true, false);
+            assert_eq!(cpu.caches(), (true, false), "{model:?}");
+            cpu.set_caches(false, true);
+            assert_eq!(cpu.caches(), (false, true), "{model:?}");
+        }
+        let mut cpu = M68kCpu::new();
+        cpu.set_caches(true, true);
+        assert_eq!(cpu.caches(), (false, false));
+    }
+
+    #[test]
+    fn a_state_comes_back_only_into_the_same_model() {
+        let (mut cpu, mut bus) = boot_as(CpuModel::Mc68030, 0x400, &FPU_SUM);
+        cpu.step(&mut bus);
+        let mut kept = Vec::new();
+        cpu.store(&mut kept);
+        let mut same = M68kCpu::with_model(CpuModel::Mc68030);
+        same.restore(&mut Source(&kept)).unwrap();
+        assert_eq!(same.pc(), cpu.pc());
+        let mut other = M68kCpu::new();
+        assert!(other.restore(&mut Source(&kept)).is_err());
     }
 }

@@ -7,13 +7,12 @@
 //! stops the run.
 
 use xnr_abi::{
-    arrive_m1, handle, iocs_call, m1_guest_owns, GatewayStep, Interrupt, M1Arrival, M1Target,
-    Service,
+    arrive_m1, handle, m1_guest_owns, GatewayStep, Interrupt, M1Arrival, M1Target, Service,
 };
 use xnr_cpu::{GatewayCall, M68kCpu, RunExit};
 use xnr_iocs::{font_window, FontSource};
-use xnr_machine::{GuestMemory, RamBus};
-use xnr_types::GuestAddr;
+use xnr_machine::{GuestMemory, Hardware, RamBus};
+use xnr_types::{CpuModel, GuestAddr};
 
 use crate::dos::Dos;
 use crate::drive::Drive;
@@ -310,7 +309,24 @@ pub fn run_program_watched_with_steps(
     memory: GuestMemory,
     steps: u64,
 ) -> Result<GuestOutput, RunError> {
-    let mut machine = start(file, kind, font, drives, memory)?;
+    let hardware = (memory, Hardware::default());
+    run_program_on(file, kind, font, log, drives, watcher, hardware, steps)
+}
+
+/// [`run_program_watched_with_steps`] on a machine with this much memory and
+/// this processor.
+#[allow(clippy::too_many_arguments)]
+pub fn run_program_on(
+    file: &[u8],
+    kind: Kind,
+    font: FontSource,
+    log: &[(u64, InputEvent)],
+    drives: Vec<Option<Drive>>,
+    watcher: Option<(Watcher, bool)>,
+    (memory, hardware): (GuestMemory, Hardware),
+    steps: u64,
+) -> Result<GuestOutput, RunError> {
+    let mut machine = start(file, kind, font, drives, memory, hardware)?;
     machine.service.watch = watcher.map(|(tell, timed)| Watch::new(tell, timed));
     let mut stdout = Vec::new();
     let limits = Limits {
@@ -643,7 +659,14 @@ pub(crate) fn run_driver(
 
 #[cfg(test)]
 fn start_x(file: &[u8], font: FontSource) -> Result<Started, RunError> {
-    start(file, Kind::X, font, Vec::new(), GuestMemory::default())
+    start(
+        file,
+        Kind::X,
+        font,
+        Vec::new(),
+        GuestMemory::default(),
+        Hardware::default(),
+    )
 }
 
 /// The machine with no program: the root process is running, and all memory
@@ -653,8 +676,9 @@ pub(crate) fn start_empty(
     drives: Vec<Option<Drive>>,
     variables: &[Vec<u8>],
     memory: GuestMemory,
+    hardware: Hardware,
 ) -> Result<Started, RunError> {
-    let (mut machine, layouts) = power_on(font, drives, memory)?;
+    let (mut machine, layouts) = power_on(font, drives, memory, hardware)?;
     let bus = &mut machine.bus;
     place_root(bus, &layouts, false).map_err(RunError::Boot)?;
     let env = layouts.psp.get("env_ptr").map_err(RunError::Boot)?;
@@ -725,8 +749,11 @@ fn power_on(
     font: FontSource,
     drives: Vec<Option<Drive>>,
     memory: GuestMemory,
+    hardware: Hardware,
 ) -> Result<(Started, Layouts), RunError> {
+    let cpu = hardware.cpu;
     let mut bus = RamBus::xvi_with(memory);
+    bus.fit(hardware);
     // Power-on MFP timers would enter through an empty vector. The vectors are
     // filled below, and then the interrupts are let in.
     bus.set_interrupt_delivery(false);
@@ -765,8 +792,9 @@ fn power_on(
     service.mount(&mut bus, dos).map_err(RunError::Boot)?;
     publish_m3_iocs(&mut bus, table.offset);
     publish_m3_interrupts(&mut bus).map_err(RunError::Boot)?;
+    crate::boot::tell_processor(&mut bus, &layouts, cpu).map_err(RunError::Boot)?;
     let machine = Started {
-        cpu: M68kCpu::new(),
+        cpu: M68kCpu::with_model(cpu),
         bus,
         service,
         table: table.offset,
@@ -783,8 +811,9 @@ fn start(
     font: FontSource,
     drives: Vec<Option<Drive>>,
     memory: GuestMemory,
+    hardware: Hardware,
 ) -> Result<Started, RunError> {
-    let (mut machine, layouts) = power_on(font, drives, memory)?;
+    let (mut machine, layouts) = power_on(font, drives, memory, hardware)?;
     let bus = &mut machine.bus;
     let (base, limit) = (GuestAddr(LOAD_AT), GuestAddr(memory.bytes()));
     let loaded = load(bus, file, kind, base, limit).map_err(RunError::Load)?;
@@ -888,16 +917,16 @@ enum M3Step {
     Failed(RunError),
 }
 
-fn m3_secondary(function: u32) -> Option<u32> {
+fn m3_secondary(model: CpuModel, function: u32) -> Option<u32> {
     let function = function & 0xFF;
-    Some(m3_routine(function))
+    Some(m3_routine(model, function))
 }
 
 /// What a vector of the table at `$400` holds at the start. A call that is
 /// not there has its number on top, as in the ROM's table: programs look for
 /// drivers that way.
-fn m3_routine(function: u32) -> u32 {
-    if iocs_call(function) {
+fn m3_routine(model: CpuModel, function: u32) -> u32 {
+    if xnr_abi::iocs_call_on(model, function) {
         M3_ROUTINES + function * 0x10
     } else {
         function << 24 | NO_CALL
@@ -909,7 +938,7 @@ fn m3_target(cpu: &M68kCpu, table: u32, slot: u32) -> M1Target {
         entry: Some(M3_IOCS_ENTRY),
         table,
         fn_slot: slot,
-        secondary: m3_secondary(cpu.regs().d[0]),
+        secondary: m3_secondary(cpu.model(), cpu.regs().d[0]),
     }
 }
 
@@ -922,7 +951,7 @@ fn publish_m3_iocs(bus: &mut RamBus, table: u32) {
     }
     bus.write_long(GuestAddr(47 * 4), M3_IOCS_ENTRY).unwrap();
     for function in 0..=0xFF {
-        let address = m3_routine(function);
+        let address = m3_routine(bus.cpu_model(), function);
         bus.write_long(GuestAddr(table + function * 4), address)
             .unwrap();
     }
@@ -1345,14 +1374,10 @@ fn guest_handler(bus: &mut RamBus, vector: u32) -> bool {
 /// Return from an exception, as `RTE` does.
 fn end_exception(cpu: &mut M68kCpu, bus: &mut RamBus) -> bool {
     let sp = cpu.regs().a[7];
-    let frame = (
-        bus.read_word(GuestAddr(sp)),
-        bus.read_long(GuestAddr(sp.wrapping_add(2))),
-    );
-    let (Ok(sr), Ok(pc)) = frame else {
+    let Some((sr, pc, above)) = cpu.pop_frame(bus, sp) else {
         return false;
     };
-    cpu.set_a(7, sp.wrapping_add(6));
+    cpu.set_a(7, above);
     cpu.set_sr(sr);
     cpu.set_pc(GuestAddr(pc));
     true
@@ -1387,7 +1412,25 @@ mod tests {
     use super::*;
     use crate::image::{blank_disk, blank_hard_disk};
     use crate::{compare, DiskImage, HostFolder, Observation, TimePolicy};
+    use std::cell::Cell;
     use xnr_iocs::read_ank;
+
+    thread_local! {
+        /// The processor that the machines of a test have. Each test has a
+        /// thread of its own.
+        static CPU: Cell<CpuModel> = const { Cell::new(CpuModel::Mc68000) };
+    }
+
+    fn test_cpu() -> Hardware {
+        CPU.with(Cell::get).into()
+    }
+
+    /// Run `test` with machines that have this processor.
+    fn on_cpu(model: CpuModel, test: impl FnOnce()) {
+        CPU.with(|cpu| cpu.set(model));
+        test();
+        CPU.with(|cpu| cpu.set(CpuModel::Mc68000));
+    }
 
     #[test]
     fn hello_x_prints_hello_and_exits_zero() {
@@ -1856,6 +1899,7 @@ mod tests {
                 FontSource::Minimal,
                 vec![Some(drive.into())],
                 GuestMemory::default(),
+                test_cpu(),
             )
             .unwrap();
             let mut on = to_marker(on, marker, events);
@@ -2146,7 +2190,11 @@ mod tests {
 
     /// A folder of its own for a test, empty, under the system's temporary one.
     fn scratch_folder(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("xnr-{name}-{}", std::process::id()));
+        // Tests run side by side, and some run the guest of another test.
+        let thread = format!("{:?}", std::thread::current().id());
+        let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
+        let place = format!("xnr-{name}-{}-{thread}", std::process::id());
+        let path = std::env::temp_dir().join(place);
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path
@@ -2273,7 +2321,15 @@ mod tests {
         drives: Vec<Option<Drive>>,
         keys: &[u8],
     ) -> Vec<u8> {
-        let on = start(file, Kind::X, font, drives, GuestMemory::default()).unwrap();
+        let on = start(
+            file,
+            Kind::X,
+            font,
+            drives,
+            GuestMemory::default(),
+            test_cpu(),
+        )
+        .unwrap();
         table_of(on, name, marker, keys)
     }
 
@@ -2308,6 +2364,7 @@ mod tests {
             FontSource::Minimal,
             vec![Some(drive.into())],
             GuestMemory::default(),
+            test_cpu(),
         )
         .unwrap();
         on.service.policy = TimePolicy::Fidelity;
@@ -2714,7 +2771,14 @@ mod tests {
         use crate::image::blank_hard_disk;
         use crate::{Running, ScriptEnd, Session};
 
-        let root = std::env::temp_dir().join(format!("xnr-compat-ext-{}", std::process::id()));
+        let root = std::env::temp_dir().join(
+            format!(
+                "xnr-compat-ext-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            )
+            .replace(['(', ')'], ""),
+        );
         let _ = std::fs::remove_dir_all(&root);
         let dir_a = root.join("a");
         let dir_b = root.join("b");
@@ -3540,6 +3604,7 @@ mod tests {
                     FontSource::Minimal,
                     Vec::new(),
                     GuestMemory::default(),
+                    test_cpu(),
                 )
                 .unwrap();
                 machine.service.policy = policy;
@@ -4030,6 +4095,7 @@ mod tests {
             FontSource::Minimal,
             Vec::new(),
             GuestMemory::default(),
+            test_cpu(),
         )
         .expect("start .Z");
         let exit_code = loop {
@@ -4065,7 +4131,307 @@ mod tests {
             FontSource::Minimal,
             Vec::new(),
             GuestMemory::default(),
+            test_cpu(),
         )
         .is_err());
+    }
+
+    /// The guests of the oracle on the processors of the X68030 and of the
+    /// boards: what they see is what they see on the 68000. Left out are the
+    /// tables that count time or instructions (the clock of these is 25 MHz,
+    /// and a 68030 takes fewer cycles for most instructions).
+    #[test]
+    fn the_oracle_tables_are_the_same_on_a_68030_and_a_68040() {
+        let tests: &[(&str, fn())] = &[
+            (
+                "a_picture_between_edges_matches_the_oracle",
+                a_picture_between_edges_matches_the_oracle,
+            ),
+            (
+                "a_resident_program_matches_the_oracle",
+                a_resident_program_matches_the_oracle,
+            ),
+            (
+                "a_string_in_a_device_is_read_by_the_call_alone",
+                a_string_in_a_device_is_read_by_the_call_alone,
+            ),
+            (
+                "bound_programs_match_the_oracle",
+                bound_programs_match_the_oracle,
+            ),
+            (
+                "breaks_in_the_console_match_the_oracle",
+                breaks_in_the_console_match_the_oracle,
+            ),
+            (
+                "calls_inside_hooks_and_keys_match_the_oracle",
+                calls_inside_hooks_and_keys_match_the_oracle,
+            ),
+            (
+                "calls_inside_interrupts_and_callbacks_match_the_oracle",
+                calls_inside_interrupts_and_callbacks_match_the_oracle,
+            ),
+            (
+                "calls_sent_on_by_a_hook_match_the_oracle",
+                calls_sent_on_by_a_hook_match_the_oracle,
+            ),
+            (
+                "calls_that_wait_are_counted_as_on_the_oracle",
+                calls_that_wait_are_counted_as_on_the_oracle,
+            ),
+            (
+                "devices_by_name_match_the_oracle",
+                devices_by_name_match_the_oracle,
+            ),
+            (
+                "drawing_on_joined_planes_matches_the_oracle",
+                drawing_on_joined_planes_matches_the_oracle,
+            ),
+            (
+                "drives_names_and_variables_match_the_oracle",
+                drives_names_and_variables_match_the_oracle,
+            ),
+            (
+                "files_on_a_hard_disk_match_the_oracle",
+                files_on_a_hard_disk_match_the_oracle,
+            ),
+            (
+                "files_on_a_host_folder_match_the_oracle",
+                files_on_a_host_folder_match_the_oracle,
+            ),
+            (
+                "keys_through_dos_match_the_oracle",
+                keys_through_dos_match_the_oracle,
+            ),
+            (
+                "lines_and_files_for_the_console_match_the_oracle",
+                lines_and_files_for_the_console_match_the_oracle,
+            ),
+            (
+                "lines_are_edited_as_on_the_oracle",
+                lines_are_edited_as_on_the_oracle,
+            ),
+            (
+                "lone_bytes_to_the_video_devices_follow_the_documents",
+                lone_bytes_to_the_video_devices_follow_the_documents,
+            ),
+            (
+                "memory_blocks_match_the_oracle",
+                memory_blocks_match_the_oracle,
+            ),
+            (
+                "more_dos_calls_match_the_oracle",
+                more_dos_calls_match_the_oracle,
+            ),
+            ("moving_on_goes_where_m0_goes", moving_on_goes_where_m0_goes),
+            (
+                "names_and_protection_match_the_oracle",
+                names_and_protection_match_the_oracle,
+            ),
+            (
+                "nothing_answers_where_there_is_no_device",
+                nothing_answers_where_there_is_no_device,
+            ),
+            (
+                "numbers_as_text_match_the_oracle",
+                numbers_as_text_match_the_oracle,
+            ),
+            (
+                "parents_and_children_match_the_oracle",
+                parents_and_children_match_the_oracle,
+            ),
+            (
+                "patterns_of_files_match_the_oracle",
+                patterns_of_files_match_the_oracle,
+            ),
+            (
+                "program_files_match_the_oracle",
+                program_files_match_the_oracle,
+            ),
+            ("sprites_match_the_oracle", sprites_match_the_oracle),
+            (
+                "text_conversion_and_fevarg_match_the_oracle",
+                text_conversion_and_fevarg_match_the_oracle,
+            ),
+            (
+                "the_calls_for_the_video_registers_match_the_oracle",
+                the_calls_for_the_video_registers_match_the_oracle,
+            ),
+            (
+                "the_calls_take_the_time_of_the_oracle",
+                the_calls_take_the_time_of_the_oracle,
+            ),
+            (
+                "the_characters_a_program_makes_match_the_oracle",
+                the_characters_a_program_makes_match_the_oracle,
+            ),
+            (
+                "the_control_of_a_drive_matches_the_oracle",
+                the_control_of_a_drive_matches_the_oracle,
+            ),
+            (
+                "the_environment_of_a_process_matches_the_oracle",
+                the_environment_of_a_process_matches_the_oracle,
+            ),
+            (
+                "the_first_function_keys_match_the_oracle",
+                the_first_function_keys_match_the_oracle,
+            ),
+            (
+                "the_floating_point_of_games_matches_the_oracle",
+                the_floating_point_of_games_matches_the_oracle,
+            ),
+            (
+                "the_free_space_of_drives_matches_the_oracle",
+                the_free_space_of_drives_matches_the_oracle,
+            ),
+            (
+                "the_gaps_of_the_devices_are_empty_but_for_the_io_controller",
+                the_gaps_of_the_devices_are_empty_but_for_the_io_controller,
+            ),
+            (
+                "the_kind_of_a_program_matches_the_oracle",
+                the_kind_of_a_program_matches_the_oracle,
+            ),
+            (
+                "the_places_of_files_match_the_oracle",
+                the_places_of_files_match_the_oracle,
+            ),
+            (
+                "the_review_guest_for_files_matches_the_oracle",
+                the_review_guest_for_files_matches_the_oracle,
+            ),
+            (
+                "the_review_guest_for_processes_matches_the_oracle",
+                the_review_guest_for_processes_matches_the_oracle,
+            ),
+            (
+                "the_second_review_guests_match_the_oracle",
+                the_second_review_guests_match_the_oracle,
+            ),
+            (
+                "the_stack_of_the_user_matches_the_oracle",
+                the_stack_of_the_user_matches_the_oracle,
+            ),
+            (
+                "the_text_of_a_key_matches_the_oracle",
+                the_text_of_a_key_matches_the_oracle,
+            ),
+            (
+                "what_the_guest_writes_itself_is_what_the_calls_see",
+                what_the_guest_writes_itself_is_what_the_calls_see,
+            ),
+        ];
+        for model in [CpuModel::Mc68ec030, CpuModel::Mc68030, CpuModel::Mc68040] {
+            let mut failed = Vec::new();
+            for (name, test) in tests {
+                if std::panic::catch_unwind(|| on_cpu(model, *test)).is_err() {
+                    failed.push(*name);
+                }
+            }
+            assert!(failed.is_empty(), "{model:?}: {failed:?}");
+        }
+    }
+
+    /// The hooks of DOS calls on a wide processor. The one note that differs
+    /// is how much `_SUPER_JSR` puts on the supervisor stack: its frame has the
+    /// format word, 2 bytes more than on the 68000.
+    #[test]
+    fn hooks_of_dos_calls_on_a_68030_have_the_larger_frame() {
+        let guests: [(&str, &[u8; 4], &[u8]); 3] = [
+            (
+                "hooks1",
+                b"HOO1",
+                include_bytes!("../../../tests/guest/resident/hooks1.x"),
+            ),
+            (
+                "hooks2",
+                b"HOO2",
+                include_bytes!("../../../tests/guest/resident/hooks2.x"),
+            ),
+            (
+                "hooks3",
+                b"HOO3",
+                include_bytes!("../../../tests/guest/resident/hooks3.x"),
+            ),
+        ];
+        for model in [CpuModel::Mc68ec030, CpuModel::Mc68040] {
+            for (name, marker, file) in guests {
+                let (on_68000, _) = dos_table(file, name, marker);
+                let mut wide = Vec::new();
+                on_cpu(model, || wide = dos_table(file, name, marker).0);
+                assert_eq!(on_68000.len(), wide.len(), "{name}");
+                let differ: Vec<_> = on_68000
+                    .chunks(4)
+                    .zip(wide.chunks(4))
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(at, (a, b))| (at, a.to_vec(), b.to_vec()))
+                    .collect();
+                if name == "hooks3" {
+                    let expected = vec![(491, vec![0, 0, 0, 0x18], vec![0, 0, 0, 0x1A])];
+                    assert_eq!(differ, expected, "{model:?} {name}");
+                } else {
+                    assert!(differ.is_empty(), "{model:?} {name}: {differ:?}");
+                }
+            }
+        }
+    }
+
+    /// `_SYS_STAT`, `_ROMVER` and the number of the processor at `$0CBC`.
+    #[test]
+    fn a_program_is_told_which_processor_it_has() {
+        const PROGRAM: [u16; 35] = [
+            0x7200, 0x203C, 0x0000, 0x00AC, 0x4E4F, 0x2E00, // `_SYS_STAT` 0
+            0x7201, 0x203C, 0x0000, 0x00AC, 0x4E4F, 0x2C00, // `_SYS_STAT` 1
+            0x203C, 0x0000, 0x008F, 0x4E4F, 0x2A00, // `_ROMVER`
+            0x7800, 0x1838, 0x0CBC, // `$0CBC`
+            0x41FA, 0x000C, 0x20C7, 0x20C6, 0x20C5, 0x20C4, 0xFF00, // the answers; `_EXIT`
+            0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let file: Vec<u8> = PROGRAM.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let run = |model: CpuModel| {
+            let mut machine = start(
+                &file,
+                Kind::R,
+                FontSource::Minimal,
+                Vec::new(),
+                GuestMemory::default(),
+                model.into(),
+            )
+            .unwrap();
+            let (ended, _) = follow(&mut machine, &[], &Control::default(), &mut |_| {}, None);
+            (ended, machine)
+        };
+        let answers = |model: CpuModel| {
+            let (ended, mut machine) = run(model);
+            assert_eq!(ended, Ok(0), "{model:?}");
+            let mut at = |index: u32| {
+                let address = GuestAddr(LOAD_AT + 0x36 + index * 4);
+                machine.bus.read_long(address).unwrap()
+            };
+            [at(0), at(1), at(2), at(3)]
+        };
+        // The IPL ROM of the X68000 has no `_SYS_STAT`.
+        let (ended, mut machine) = run(CpuModel::Mc68000);
+        assert!(
+            matches!(ended, Err(RunError::Unsupported { detail: 0xAC, .. })),
+            "{ended:?}"
+        );
+        assert_eq!(machine.bus.read_byte(GuestAddr(0x0CBC)).unwrap(), 0);
+        // 25 MHz: 250 tenths.
+        let cases = [
+            (CpuModel::Mc68ec030, 0x00FA_0003),
+            (CpuModel::Mc68ec030Fpu, 0x00FA_8003),
+            (CpuModel::Mc68030, 0x00FA_C003),
+            (CpuModel::Mc68040, 0x00FA_C004),
+        ];
+        for (model, status) in cases {
+            let [got, caches, version, number] = answers(model);
+            assert_eq!(got, status, "{model:?}");
+            assert_eq!(caches, 0, "{model:?}");
+            assert_eq!(version, 0x1392_1127, "{model:?}");
+            assert_eq!(number, u32::from(model.mpu_number()), "{model:?}");
+        }
     }
 }

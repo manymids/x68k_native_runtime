@@ -446,7 +446,9 @@ pub fn play_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--path" => path = args.next(),
             "--before" => before.extend(args.next()),
             // The other options are read later, and this one may stand among these.
-            "--memory" | "--clock" => rest.extend([flag].into_iter().chain(args.next())),
+            "--memory" | "--clock" | "--cpu" | "--ext" => {
+                rest.extend([flag].into_iter().chain(args.next()))
+            }
             _ => {
                 rest.push(flag);
                 rest.extend(args);

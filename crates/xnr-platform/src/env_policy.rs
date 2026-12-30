@@ -79,6 +79,9 @@ pub struct SoftwareSpec {
     pub before: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
+    /// `--cpu` and `--ext` of the worker, each followed by its value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine: Vec<String>,
     pub drives: Vec<SoftwareDrive>,
     /// Whether `disks` has the user's own font too.
     #[serde(default)]
