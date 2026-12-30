@@ -646,7 +646,7 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
     bus.show_screen();
     // A 2 × 2 picture of white at $8000.
     for at in 0..4 {
-        write_word(&mut bus, 0x8000 + at * 2, 0xFFFF);
+        write_word(&mut bus, 0x8000 + at * 2, 0xF800);
     }
     let base = 0x00EB_7000;
     write(&mut bus, base + 0x002, 7);
@@ -670,7 +670,7 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
     }
     let picture = bus.picture().unwrap();
     let at = |x: usize, y: usize| picture.pixels[y * picture.width + x];
-    assert_eq!(at(10, 20), 0xFFFF);
-    assert_eq!(at(11, 21), 0xFFFF);
-    assert_ne!(at(12, 20), 0xFFFF);
+    assert_eq!(at(10, 20), 0xF800);
+    assert_eq!(at(11, 21), 0xF800);
+    assert_ne!(at(12, 20), 0xF800);
 }

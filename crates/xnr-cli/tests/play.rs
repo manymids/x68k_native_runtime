@@ -285,3 +285,80 @@ fn a_program_that_is_not_there_is_an_error() {
     assert_eq!(run.stdout[..4], *b"XNRE");
     assert!(String::from_utf8_lossy(&run.stdout).ends_with("no such file (-2)"));
 }
+
+/// `extb.l`, which the 68000 does not have, gives the exit code.
+fn extb_x() -> Vec<u8> {
+    // moveq #0,d0 ; move.b #$85,d0 ; extb.l d0 ; neg.l d0 ; move.w d0,-(sp) ; _EXIT2
+    guest::Code::default()
+        .put(&[0x7000, 0x103C, 0x0085, 0x49C0, 0x4480, 0x3F00, 0xFF4C])
+        .file()
+}
+
+#[test]
+fn a_program_for_the_68030_runs_on_one() {
+    for cpu in ["68030", "68040", "68ec030"] {
+        let mut player = Player::with(
+            &extb_x(),
+            &format!("extb-{cpu}"),
+            &["--fast", "--cpu", cpu],
+            &[],
+        );
+        let (_, end, code) = player.end();
+        assert!(
+            end.starts_with("the program ended with exit code 123"),
+            "{cpu}: {end}"
+        );
+        assert_eq!(code, Some(0), "{cpu}");
+    }
+    let mut player = Player::with(&extb_x(), "extb-68000", &["--fast"], &[]);
+    let (_, end, _) = player.end();
+    assert!(
+        !end.starts_with("the program ended with exit code 123"),
+        "{end}"
+    );
+}
+
+#[test]
+fn a_sprite_of_sylvia_is_on_the_picture() {
+    let program = guest::Code::default()
+        // _SUPER ; lea $EB7000,a0 ; move.b #0,2(a0)
+        .put(&[0x42A7, 0xFF20, 0x41F9, 0x00EB, 0x7000, 0x117C, 0, 2])
+        // lea (red,pc),a1 ; move.l a1,d0 ; lsl.l #8,d0 ; move.l d0,$18(a0): the
+        // address is the three bytes from $18 on.
+        .to(0x43FA, "red")
+        .put(&[0x2009, 0xE188, 0x2140, 0x0018])
+        // 2 by 2 dots at 10, 20, shown and not seen through
+        .put(&[
+            0x317C, 2, 0x1C, 0x317C, 2, 0x1E, 0x317C, 10, 4, 0x317C, 20, 6,
+        ])
+        .put(&[0x117C, 4, 0x12, 0x117C, 0xFF, 0x14])
+        // CREATE, UPDATE, DRAW and PRESENT, then round for ever
+        .put(&[0x117C, 0x4D, 0, 0x60FE])
+        .at("red")
+        .put(&[0xF800; 4])
+        .file();
+    for (name, options, there) in [
+        (
+            "sylvia-68030",
+            &["--cpu", "68030", "--ext", "sylvia"][..],
+            true,
+        ),
+        ("sylvia-68000", &["--ext", "sylvia"][..], true),
+        ("sylvia-none", &["--cpu", "68030"][..], false),
+    ] {
+        let mut player = Player::with(&program, name, options, &[]);
+        let mut seen = None;
+        for _ in 0..30 {
+            let (kind, sides, _, body) = player.message();
+            if kind == b"XNRP" {
+                let width = usize::from(sides[0]);
+                let at = (20 * width + 10) * 2;
+                seen = Some(u16::from_le_bytes([body[at], body[at + 1]]));
+                if seen == Some(0xF800) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(seen == Some(0xF800), there, "{name}: {seen:x?}");
+    }
+}

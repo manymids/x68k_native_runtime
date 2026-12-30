@@ -1,0 +1,15 @@
+[package]
+name = "xnr-linux"
+description = "The window of XNR for Linux: X11 by its own protocol code, sound through the host's player"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xnr-window"
+path = "src/main.rs"
+
+[lints]
+workspace = true
