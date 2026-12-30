@@ -20,13 +20,17 @@ The menus of the apps and the other documents are in Japanese.
 
 ### Windows app
 
-To build it you need [Rust](https://rustup.rs/) and Python 3.11 or later. The C# compiler is the one that comes with Windows.
+A ready-made zip is on the [Releases](https://github.com/manymids/x68k_native_runtime/releases) page. Unzip it and open `xnr-window.exe`.
+
+To build it yourself you need [Rust](https://rustup.rs/) and Python 3.11 or later. The C# compiler is the one that comes with Windows.
 
 ```powershell
 python tools/windows/build.py
 ```
 
-This makes `target/windows/xnr-window.exe`. Put your software in the `games` folder next to it, one folder for each title.
+This makes `target/windows/xnr-window.exe`.
+
+Put your software in a folder named `games` next to `xnr-window.exe`, one folder for each title.
 
 ```text
 games/

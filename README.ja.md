@@ -18,13 +18,17 @@ X68000 のプログラムを、純正の ROM も OS も使わずに動かすラ�
 
 ### Windows アプリ
 
-ビルドには、[Rust](https://rustup.rs/) と Python 3.11 以降が要ります。C# のコンパイラは Windows に付いているものを使います。
+できあがったものは [Releases](https://github.com/manymids/x68k_native_runtime/releases) から取れます。展開して `xnr-window.exe` を開いてください。
+
+自分でビルドするには、[Rust](https://rustup.rs/) と Python 3.11 以降が要ります。C# のコンパイラは Windows に付いているものを使います。
 
 ```powershell
 python tools/windows/build.py
 ```
 
-`target/windows/xnr-window.exe` ができます。ソフトは、同じ場所の `games` フォルダーに、1 本ごとのフォルダーで置きます。
+`target/windows/xnr-window.exe` ができます。
+
+ソフトは、`xnr-window.exe` と同じ場所の `games` フォルダーに、1 本ごとのフォルダーで置きます。
 
 ```text
 games/
