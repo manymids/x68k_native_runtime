@@ -1,0 +1,661 @@
+//! Adapter from [`m68k::CpuCore`] to the XNR bus.
+//!
+//! `step` returns TRAP #15 and F-line opcodes before the core takes their
+//! vectors (ADR-004). Other instructions, including bus errors raised by
+//! [`RamBus`], run inside the core.
+
+use m68k::core::memory::{BusFault, BusFaultKind};
+use m68k::{AddressBus, CpuCore, CpuType, CycleBatchControl, CycleBatchExit, CycleBoundaryEvent};
+use xnr_machine::{BusError, RamBus};
+use xnr_types::keep::{shape_of, Broken, Keep, Source};
+use xnr_types::GuestAddr;
+
+/// Data and address registers plus the status register, as read from the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuestRegs {
+    pub d: [u32; 8],
+    pub a: [u32; 8],
+    pub sr: u16,
+}
+
+/// Why `M68kCpu::step` returned to the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunExit {
+    /// One ordinary instruction, including an exception the core did take.
+    Stepped {
+        cycles: i32,
+    },
+    /// TRAP #15 or an F-line opcode. The vector was not entered.
+    Gateway(GatewayCall),
+    /// TRAP #0 through #14. Not an HLE entry.
+    Trap {
+        number: u8,
+    },
+    /// F-line is classified inside [`GatewayCall`]; this is an A-line opcode.
+    Aline {
+        opcode: u16,
+    },
+    Illegal {
+        opcode: u16,
+    },
+    Breakpoint {
+        number: u8,
+    },
+    Stopped,
+}
+
+/// A stop that ADR-004 treats as a gateway, before the guest vector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatewayCall {
+    /// TRAP #15. The function number is not in this value.
+    Iocs,
+    /// F-line opcode whose high byte is `$FF`.
+    Dos { opcode: u16 },
+    /// F-line opcode whose high byte is `$FE`.
+    Fe { opcode: u16 },
+    /// Any other F-line opcode. The gateway sends this into vector 11.
+    Fline { opcode: u16 },
+}
+
+/// 68000 core bound to [`RamBus`].
+pub struct M68kCpu {
+    core: CpuCore,
+}
+
+impl M68kCpu {
+    pub fn new() -> Self {
+        let mut core = CpuCore::new();
+        core.set_cpu_type(CpuType::M68000);
+        Self { core }
+    }
+
+    pub fn reset(&mut self, bus: &mut RamBus) {
+        self.core.reset(&mut CoreBus(bus));
+    }
+
+    pub fn step(&mut self, bus: &mut RamBus) -> RunExit {
+        let level = bus.pending_interrupt().unwrap_or(0);
+        self.core.set_irq(level);
+        // C68k checks the interrupt at the start of a slice, before the next
+        // instruction. `step` checks at the end, which lets one more
+        // instruction run after the timer has already expired.
+        let mut instruction_cycles = None;
+        let batch = self.core.run_for_cycles_with_boundary_hook(
+            &mut CoreBus(bus),
+            1_000_000,
+            |_cpu, _bus, event| {
+                if let CycleBoundaryEvent::Instruction { cycles } = event {
+                    instruction_cycles = Some(cycles);
+                }
+                CycleBatchControl::Return
+            },
+        );
+        let exit = match batch.exit {
+            CycleBatchExit::BoundaryRequested => {
+                if let Some(cycles) = instruction_cycles {
+                    RunExit::Stepped { cycles }
+                } else {
+                    // Interrupt entry. Its cycles were charged from the
+                    // acknowledge, which is inside this call.
+                    RunExit::Stepped { cycles: 0 }
+                }
+            }
+            CycleBatchExit::BudgetExhausted => RunExit::Stepped {
+                cycles: instruction_cycles.unwrap_or(0),
+            },
+            // `STOP`: time passes until an interrupt. With every level masked
+            // none can come, and that is an end like a double fault.
+            CycleBatchExit::Stopped
+                if self.core.is_stopped() && self.core.get_sr() & 0x0700 != 0x0700 =>
+            {
+                RunExit::Stepped {
+                    cycles: bus.slice_left(),
+                }
+            }
+            CycleBatchExit::Stopped => RunExit::Stopped,
+            CycleBatchExit::AlineTrap { opcode } => RunExit::Aline { opcode },
+            CycleBatchExit::FlineTrap { opcode } => RunExit::Gateway(fline(opcode)),
+            CycleBatchExit::TrapInstruction { trap_num: 15 } => RunExit::Gateway(GatewayCall::Iocs),
+            CycleBatchExit::TrapInstruction { trap_num } => RunExit::Trap { number: trap_num },
+            CycleBatchExit::Breakpoint { bp_num } => RunExit::Breakpoint { number: bp_num },
+            CycleBatchExit::IllegalInstruction { opcode } => RunExit::Illegal { opcode },
+        };
+        if let RunExit::Stepped { cycles } = exit {
+            bus.advance_mfp(cycles);
+        }
+        exit
+    }
+
+    pub fn pc(&self) -> GuestAddr {
+        GuestAddr(self.core.pc)
+    }
+
+    /// PC of the instruction the last `step` started. After an exception the
+    /// core has already moved `pc` to the handler, so this is the faulting
+    /// instruction.
+    pub fn previous_pc(&self) -> u32 {
+        self.core.address(self.core.ppc)
+    }
+
+    /// Vector entered inside the last `step`, if the core took one.
+    /// Clears the field so a later step does not see the same entry.
+    pub fn poll_exception_vector(&mut self) -> Option<u32> {
+        self.core.last_exception_vector.take()
+    }
+
+    /// Architectural registers. The caller cannot use this to change the CPU.
+    pub fn regs(&self) -> GuestRegs {
+        GuestRegs {
+            d: std::array::from_fn(|n| self.core.d(n)),
+            a: std::array::from_fn(|n| self.core.a(n)),
+            sr: self.core.get_sr(),
+        }
+    }
+
+    /// The stack pointer of the user, which A7 is in the user state only.
+    pub fn usp(&self) -> u32 {
+        self.core.get_usp()
+    }
+
+    pub fn a(&self, reg: usize) -> u32 {
+        self.core.a(reg)
+    }
+
+    pub fn set_d(&mut self, reg: usize, value: u32) {
+        self.core.set_d(reg, value);
+    }
+
+    pub fn set_a(&mut self, reg: usize, value: u32) {
+        self.core.set_a(reg, value);
+    }
+
+    pub fn set_pc(&mut self, pc: GuestAddr) {
+        self.core.pc = pc.0;
+        // The queue still holds words from the previous stream.
+        self.core.invalidate_prefetch();
+    }
+
+    /// Writes SR, including the supervisor bit. That bit swaps A7 with USP.
+    pub fn set_sr(&mut self, sr: u16) {
+        self.core.set_sr(sr);
+    }
+
+    /// Unrecognized F-line. Rewinds to the opcode and takes vector 11.
+    pub fn take_fline_exception(&mut self, bus: &mut RamBus) -> i32 {
+        self.core.take_fline_exception(&mut CoreBus(bus))
+    }
+
+    /// TRAP #n after `step` stopped in front of it. The core refills the prefetch.
+    pub fn take_trap(&mut self, bus: &mut RamBus, number: u8) -> i32 {
+        self.core.take_trap_exception(&mut CoreBus(bus), number)
+    }
+
+    pub fn take_aline_exception(&mut self, bus: &mut RamBus) -> i32 {
+        self.core.take_aline_exception(&mut CoreBus(bus))
+    }
+
+    pub fn take_illegal_exception(&mut self, bus: &mut RamBus) -> i32 {
+        self.core.take_illegal_exception(&mut CoreBus(bus))
+    }
+
+    pub fn address_mask(&self) -> u32 {
+        self.core.address_mask
+    }
+}
+
+/// The core writes all that it goes on from, in a form of its own.
+impl Keep for M68kCpu {
+    fn store(&self, out: &mut Vec<u8>) {
+        let text = serde_json::to_vec(&self.core).unwrap_or_default();
+        text.store(out);
+    }
+
+    fn restore(&mut self, from: &mut Source) -> Result<(), Broken> {
+        let text: Vec<u8> = from.read()?;
+        let core: CpuCore = serde_json::from_slice(&text).map_err(|_| Broken)?;
+        if core.cpu_type != CpuType::M68000 {
+            return Err(Broken);
+        }
+        self.core = core;
+        Ok(())
+    }
+
+    /// The core that `Cargo.toml` names.
+    fn shape(&self) -> u64 {
+        shape_of("m68k-rs 540b6e07", &[])
+    }
+}
+
+impl Default for M68kCpu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn fline(opcode: u16) -> GatewayCall {
+    match (opcode >> 8) as u8 {
+        0xFF => GatewayCall::Dos { opcode },
+        0xFE => GatewayCall::Fe { opcode },
+        _ => GatewayCall::Fline { opcode },
+    }
+}
+
+struct CoreBus<'a>(&'a mut RamBus);
+
+fn noted(bus: &mut RamBus, err: BusError) -> BusFault {
+    bus.note_fault(err.address.0);
+    fault(err)
+}
+
+fn fault(err: BusError) -> BusFault {
+    BusFault {
+        kind: BusFaultKind::BusError,
+        address: err.address.0,
+    }
+}
+
+impl AddressBus for CoreBus<'_> {
+    fn read_byte(&mut self, address: u32) -> u8 {
+        self.try_read_byte(address).unwrap_or(0xFF)
+    }
+
+    fn read_word(&mut self, address: u32) -> u16 {
+        self.try_read_word(address).unwrap_or(0xFFFF)
+    }
+
+    fn read_long(&mut self, address: u32) -> u32 {
+        self.try_read_long(address).unwrap_or(0xFFFF_FFFF)
+    }
+
+    fn write_byte(&mut self, address: u32, value: u8) {
+        let _ = self.try_write_byte(address, value);
+    }
+
+    fn write_word(&mut self, address: u32, value: u16) {
+        let _ = self.try_write_word(address, value);
+    }
+
+    fn write_long(&mut self, address: u32, value: u32) {
+        let _ = self.try_write_long(address, value);
+    }
+
+    fn interrupt_acknowledge(&mut self, level: u8) -> u32 {
+        match self.0.acknowledge_interrupt(level) {
+            Some(vector) => {
+                self.0.note_interrupt_accept(vector);
+                u32::from(vector)
+            }
+            None => {
+                self.0.note_interrupt_accept(24 + level);
+                0xFFFF_FFFF
+            }
+        }
+    }
+
+    fn try_read_byte(&mut self, address: u32) -> Result<u8, BusFault> {
+        self.0
+            .read_byte(GuestAddr(address))
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_read_word(&mut self, address: u32) -> Result<u16, BusFault> {
+        self.0
+            .read_word(GuestAddr(address))
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_read_long(&mut self, address: u32) -> Result<u32, BusFault> {
+        self.0
+            .read_long(GuestAddr(address))
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_write_byte(&mut self, address: u32, value: u8) -> Result<(), BusFault> {
+        self.0
+            .write_byte(GuestAddr(address), value)
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_write_word(&mut self, address: u32, value: u16) -> Result<(), BusFault> {
+        self.0
+            .write_word(GuestAddr(address), value)
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_write_long(&mut self, address: u32, value: u32) -> Result<(), BusFault> {
+        self.0
+            .write_long(GuestAddr(address), value)
+            .map_err(|err| noted(self.0, err))
+    }
+
+    fn try_read_immediate_word(&mut self, address: u32) -> Result<u16, BusFault> {
+        self.try_read_word(address)
+    }
+
+    fn try_read_immediate_long(&mut self, address: u32) -> Result<u32, BusFault> {
+        self.try_read_long(address)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xnr_types::GuestAddr;
+
+    const TRAP15_VECTOR: u32 = 47 * 4;
+
+    fn boot(code_at: u32, words: &[u16]) -> (M68kCpu, RamBus) {
+        let mut bus = RamBus::new(0x1_0000, xnr_types::AddressMask::MC68000);
+        bus.write_long(GuestAddr(0), 0x0000_8000).unwrap();
+        bus.write_long(GuestAddr(4), code_at).unwrap();
+        for (i, word) in words.iter().enumerate() {
+            bus.write_word(GuestAddr(code_at + (i as u32) * 2), *word)
+                .unwrap();
+        }
+        let mut cpu = M68kCpu::new();
+        cpu.reset(&mut bus);
+        (cpu, bus)
+    }
+
+    #[test]
+    fn adapter_is_a_68000_with_a_24_bit_mask() {
+        let cpu = M68kCpu::new();
+        assert_eq!(cpu.address_mask(), 0x00FF_FFFF);
+    }
+
+    #[test]
+    fn set_pc_discards_the_prefetched_word() {
+        let (mut cpu, mut bus) = boot(0x400, &[0x4E71, 0x4E71]);
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        bus.write_word(GuestAddr(0x5000), 0x4E71).unwrap();
+        cpu.set_pc(GuestAddr(0x5000));
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        assert_eq!(cpu.pc(), GuestAddr(0x5002));
+    }
+
+    #[test]
+    fn nop_advances_pc() {
+        let (mut cpu, mut bus) = boot(0x400, &[0x4E71]);
+        assert_eq!(cpu.pc(), GuestAddr(0x400));
+        let exit = cpu.step(&mut bus);
+        assert!(matches!(exit, RunExit::Stepped { cycles } if cycles > 0));
+        assert_eq!(cpu.pc(), GuestAddr(0x402));
+    }
+
+    #[test]
+    fn iocs_dispatcher_jsrs_the_secondary_vector_and_rtes() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../keropi/IPLROMXV.DAT");
+        let Ok(image) = std::fs::read(path) else {
+            eprintln!("skip: IPL image is not present");
+            return;
+        };
+        let mut bus = RamBus::xvi();
+        bus.install_ipl(image).unwrap();
+        bus.write_long(GuestAddr(0x480), 0x6000).unwrap();
+        bus.write_word(GuestAddr(0x6000), 0x23C0).unwrap();
+        bus.write_long(GuestAddr(0x6002), 0x0000_5000).unwrap();
+        bus.write_word(GuestAddr(0x6006), 0x4E75).unwrap();
+        bus.write_word(GuestAddr(0x2000), 0x2700).unwrap();
+        bus.write_long(GuestAddr(0x2002), 0x0000_1234).unwrap();
+        let mut cpu = M68kCpu::new();
+        cpu.set_sr(0x2700);
+        cpu.set_a(7, 0x2000);
+        cpu.set_a(0, 0x1111_2222);
+        cpu.set_d(0, 0x0000_0120);
+        cpu.set_pc(GuestAddr(0x00FF_1E10));
+        for _ in 0..32 {
+            if cpu.pc().0 == 0x1234 {
+                break;
+            }
+            let exit = cpu.step(&mut bus);
+            assert!(
+                matches!(exit, RunExit::Stepped { .. }),
+                "pc {:08X} exit {exit:?}",
+                cpu.pc().0
+            );
+        }
+        assert_eq!(cpu.pc().0, 0x1234, "stopped at {:08X}", cpu.pc().0);
+        assert_eq!(bus.read_long(GuestAddr(0x5000)).unwrap(), 0x20);
+        assert_eq!(cpu.regs().a[0], 0x1111_2222);
+        assert_eq!(bus.read_word(GuestAddr(0x0A0E)).unwrap(), 0xFFFF);
+    }
+
+    #[test]
+    fn user_reset_enters_the_privilege_vector() {
+        let (mut cpu, mut bus) = boot(0x400, &[0x4E70]);
+        cpu.set_sr(0);
+        bus.write_long(GuestAddr(0x20), 0x3000).unwrap();
+        let exit = cpu.step(&mut bus);
+        assert!(matches!(exit, RunExit::Stepped { .. }), "{exit:?}");
+        assert_eq!(cpu.pc(), GuestAddr(0x3000));
+    }
+
+    #[test]
+    fn an_odd_word_read_enters_the_address_error_vector() {
+        let (mut cpu, mut bus) = boot(0x400, &[0x3010]);
+        cpu.set_a(0, 0x2001);
+        bus.write_long(GuestAddr(0x0C), 0x3000).unwrap();
+        let exit = cpu.step(&mut bus);
+        assert!(matches!(exit, RunExit::Stepped { .. }), "{exit:?}");
+        assert_eq!(cpu.pc(), GuestAddr(0x3000));
+    }
+
+    #[test]
+    fn trap15_returns_before_the_vector() {
+        let (mut cpu, mut bus) = boot(0x400, &[0x4E4F]);
+        assert_eq!(cpu.step(&mut bus), RunExit::Gateway(GatewayCall::Iocs));
+        assert_eq!(cpu.pc(), GuestAddr(0x402));
+        assert_eq!(bus.read_long(GuestAddr(TRAP15_VECTOR)).unwrap(), 0);
+    }
+
+    #[test]
+    fn dos_and_fe_flines_are_gateway_calls() {
+        let (mut cpu, mut bus) = boot(0x400, &[0xFF09]);
+        assert_eq!(
+            cpu.step(&mut bus),
+            RunExit::Gateway(GatewayCall::Dos { opcode: 0xFF09 })
+        );
+        assert_eq!(cpu.pc(), GuestAddr(0x402));
+        assert_eq!(bus.read_long(GuestAddr(TRAP15_VECTOR)).unwrap(), 0);
+
+        let (mut cpu, mut bus) = boot(0x400, &[0xFE22]);
+        assert_eq!(
+            cpu.step(&mut bus),
+            RunExit::Gateway(GatewayCall::Fe { opcode: 0xFE22 })
+        );
+    }
+
+    #[test]
+    fn other_fline_is_not_a_dos_call() {
+        let (mut cpu, mut bus) = boot(0x400, &[0xF000]);
+        assert_eq!(
+            cpu.step(&mut bus),
+            RunExit::Gateway(GatewayCall::Fline { opcode: 0xF000 })
+        );
+    }
+
+    #[test]
+    fn tagged_address_register_stores_into_low_24_bits() {
+        // MOVE.W D0,(A0). A0 still carries the Human68k tag byte.
+        let (mut cpu, mut bus) = boot(0x400, &[0x3080]);
+        cpu.set_d(0, 0x0000_BEEF);
+        cpu.set_a(0, 0x0300_2000);
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        assert_eq!(bus.read_word(GuestAddr(0x2000)).unwrap(), 0xBEEF);
+        assert_eq!(bus.read_byte(GuestAddr(0x2000)).unwrap(), 0xBE);
+        assert_eq!(bus.read_byte(GuestAddr(0x2001)).unwrap(), 0xEF);
+    }
+
+    #[test]
+    fn operand_past_ram_takes_the_bus_error_vector() {
+        // MOVE.B $00010000.L, D0. The absolute address is past this 64 KiB RAM.
+        // Vector 2 is planted at $3000; the core must enter it.
+        let (mut cpu, mut bus) = boot(0x400, &[0x1039, 0x0001, 0x0000]);
+        bus.write_long(GuestAddr(8), 0x3000).unwrap();
+        let exit = cpu.step(&mut bus);
+        assert!(matches!(exit, RunExit::Stepped { .. }));
+        assert_eq!(cpu.pc(), GuestAddr(0x3000));
+    }
+
+    #[test]
+    fn iocs_prologue_writes_the_stack() {
+        let mut image = vec![0u8; xnr_machine::IPL_LEN as usize];
+        for (index, word) in [0x48E7u16, 0x0080, 0xC0BC].iter().enumerate() {
+            let at = 0x1_1E10 + index * 2;
+            image[at..at + 2].copy_from_slice(&word.to_be_bytes());
+        }
+        let mut bus = RamBus::xvi();
+        bus.install_ipl(image).unwrap();
+        let mut cpu = M68kCpu::new();
+        cpu.set_sr(0x2700);
+        cpu.set_a(7, 0x1FF6);
+        cpu.set_a(0, 0x00FF_0DB8);
+        cpu.set_a(1, 0x0A7A);
+        cpu.set_d(0, 0x70);
+        cpu.set_pc(GuestAddr(0x00FF_1E10));
+        let exit = cpu.step(&mut bus);
+        assert_eq!(bus.first_fault(), None, "fault {exit:?}");
+        assert_eq!(cpu.regs().a[7], 0x1FF2);
+        assert_eq!(bus.read_long(GuestAddr(0x1FF2)).unwrap(), 0x00FF_0DB8);
+    }
+
+    #[test]
+    fn enter_exception_stays_on_the_supervisor_stack() {
+        let mut bus = RamBus::new(0x1_0000, xnr_types::AddressMask::MC68000);
+        bus.write_long(GuestAddr(47 * 4), 0x00FF_1E10).unwrap();
+        let mut cpu = M68kCpu::new();
+        cpu.set_sr(0x2700);
+        cpu.set_a(7, 0x2000);
+        cpu.set_pc(GuestAddr(0x1000));
+        bus.write_word(GuestAddr(0x1000), 0x4E4F).unwrap();
+        assert!(matches!(
+            cpu.step(&mut bus),
+            RunExit::Gateway(GatewayCall::Iocs)
+        ));
+        cpu.take_trap(&mut bus, 15);
+        assert_eq!(cpu.regs().a[7], 0x1FFA, "sp {:08X}", cpu.regs().a[7]);
+        assert_eq!(cpu.pc().0, 0x00FF_1E10);
+        assert_eq!(bus.read_word(GuestAddr(0x1FFA)).unwrap(), 0x2700);
+        assert_eq!(bus.read_long(GuestAddr(0x1FFC)).unwrap(), 0x1002);
+    }
+
+    #[test]
+    fn a_bsr_keeps_the_high_byte_of_pc() {
+        let mut bus = RamBus::new(0x1_0000, xnr_types::AddressMask::MC68000);
+        bus.write_word(GuestAddr(0x400), 0x6102).unwrap();
+        let mut cpu = M68kCpu::new();
+        cpu.set_sr(0x2700);
+        cpu.set_a(7, 0x8000);
+        cpu.set_pc(GuestAddr(0x2F00_0400));
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        let pushed = bus.read_long(GuestAddr(0x7FFC)).unwrap();
+        assert_eq!(pushed, 0x2F00_0402, "bsr pushed {pushed:08X}");
+    }
+
+    #[test]
+    fn reset_takes_ssp_and_pc_from_the_ipl_image() {
+        let mut image = vec![0u8; xnr_machine::IPL_LEN as usize];
+        image[0x1_0000..0x1_0004].copy_from_slice(&0x0000_2000u32.to_be_bytes());
+        image[0x1_0004..0x1_0008].copy_from_slice(&0x00FF_0010u32.to_be_bytes());
+        image[0x1_0010] = 0x4E;
+        image[0x1_0011] = 0x71;
+        let mut bus = RamBus::xvi();
+        bus.install_ipl(image).unwrap();
+        let mut cpu = M68kCpu::new();
+        cpu.reset(&mut bus);
+        assert_eq!(cpu.regs().a[7], 0x2000);
+        assert_eq!(cpu.pc(), GuestAddr(0x00FF_0010));
+        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
+        assert_eq!(cpu.pc(), GuestAddr(0x00FF_0012));
+    }
+
+    #[test]
+    fn user_ipl_reads_the_floppy() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../keropi/IPLROMXV.DAT");
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("skip: IPL image is not present");
+            return;
+        };
+        let disk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../HUMAN302.XDF");
+        let Ok(disk) = std::fs::read(&disk_path) else {
+            eprintln!("skip: disk image is not present");
+            return;
+        };
+        let cgrom_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../keropi/cgrom.dat");
+        let Ok(cgrom) = std::fs::read(&cgrom_path) else {
+            eprintln!("skip: CGROM image is not present");
+            return;
+        };
+        let ssp = u32::from_be_bytes(bytes[0x1_0000..0x1_0004].try_into().unwrap());
+        let entry = u32::from_be_bytes(bytes[0x1_0004..0x1_0008].try_into().unwrap());
+        let mut bus = RamBus::xvi();
+        bus.install_ipl(bytes).unwrap();
+        bus.install_cgrom(cgrom).unwrap();
+        bus.insert_xdf(disk);
+        let mut cpu = M68kCpu::new();
+        cpu.reset(&mut bus);
+        assert_eq!(cpu.regs().a[7], ssp);
+        assert_eq!(cpu.pc().0, entry);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut first = Vec::new();
+        let mut steps = 0u32;
+        let mut repeats = std::collections::BTreeMap::<u32, u32>::new();
+        let mut stopped = "budget";
+        for _ in 0..4_000_000 {
+            let raw = cpu.pc().0;
+            let pc = raw & 0x00FF_FFFF;
+            steps += 1;
+            if seen.insert(pc) {
+                first.push(pc);
+            }
+            let count = repeats.entry(pc).or_insert(0);
+            *count += 1;
+            // Sector reads poll one ROM address until the byte-paced DMA
+            // finishes. A missing device used to stick well before this.
+            if *count == 2_000_000 {
+                stopped = "repeat";
+                break;
+            }
+            match cpu.step(&mut bus) {
+                RunExit::Gateway(GatewayCall::Iocs) => {
+                    cpu.take_trap(&mut bus, 15);
+                }
+                RunExit::Trap { number } => {
+                    cpu.take_trap(&mut bus, number);
+                }
+                RunExit::Gateway(
+                    GatewayCall::Fline { .. } | GatewayCall::Dos { .. } | GatewayCall::Fe { .. },
+                ) => {
+                    cpu.take_fline_exception(&mut bus);
+                }
+                RunExit::Aline { .. } => {
+                    cpu.take_aline_exception(&mut bus);
+                }
+                RunExit::Illegal { .. } => {
+                    cpu.take_illegal_exception(&mut bus);
+                }
+                _ => {}
+            }
+        }
+        let regs = cpu.regs();
+        eprintln!(
+            "ipl steps {steps} stop {stopped} pc {:08X} fault {} sr {:04X} a0 {:08X} a4 {:08X} d0 {:08X}",
+            cpu.pc().0,
+            bus.first_fault()
+                .map(|addr| format!("{addr:06X}"))
+                .unwrap_or_else(|| "none".to_string()),
+            regs.sr,
+            regs.a[0],
+            regs.a[4],
+            regs.d[0],
+        );
+        assert_eq!(bus.first_fault(), None);
+        assert!(first.contains(&0x00FF_148A));
+        assert!(first.contains(&0x00FF_1E10));
+        assert!(first.contains(&0x0000_E2F4));
+        let _ = (stopped, regs, steps);
+    }
+}

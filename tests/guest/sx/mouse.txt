@@ -1,0 +1,5 @@
+move 5 -3
+press-button left
+move -7 9
+move 20 20
+move 1 1

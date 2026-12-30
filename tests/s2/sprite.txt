@@ -1,0 +1,23 @@
+# S2 sprite. Written by make_scripts.py.
+run 4000
+snap asked
+tap n 2f
+run 8
+run 1500
+snap start
+move 40 30
+run 30
+move 40 30
+run 30
+snap moved
+press-button left
+run 10
+release-button left
+run 30
+move 16 0
+run 30
+press-button left
+run 10
+release-button left
+run 60
+snap dots

@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.service.config.v1",
+  "title": "The configuration of xnr describe and xnr invoke",
+  "description": "Written by whoever runs the host, and trusted. Paths are from the folder of this file. A folder mount and an image mount stay after a run; an image is a file with a formatted 2HD disk of 1,261,568 bytes, or with a SASI or SCSI hard disk whose parts for Human68k are formatted, each of which has a drive of its own from the letter of the mount on, and nothing else may have it open to write; a folder or an image that is not there is refused when the configuration is read; a work mount is new and empty for each run, and its files are the artifacts. work_root is an existing folder for the files of a run: work mounts and stdin. memory_megabytes is the main memory of each guest, 2 when it is left out; limits are the most a request may have; what is left out has a built-in value, which describe shows.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "work_root",
+    "applications",
+    "mounts"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "work_root": {
+      "type": "string"
+    },
+    "font": {
+      "enum": [
+        "compat",
+        "minimal"
+      ]
+    },
+    "memory_megabytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
+    },
+    "applications": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "drive",
+          "mount",
+          "program"
+        ],
+        "properties": {
+          "drive": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "mount": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "program": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "mounts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            }
+          },
+          "devices": {
+            "description": "Device drivers of the guest, loaded before the program in this order, as DEVICE = in CONFIG.SYS has them: each a path on a drive of the run and its arguments. A run whose driver is refused or does not want to stay is a host_error.",
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "mounts": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "path",
+              "access"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "folder",
+                  "image"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "access": {
+                "enum": [
+                  "ro",
+                  "rw"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "work"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "wall_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "guest_cycles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "output_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "written_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "artifact_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "request_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

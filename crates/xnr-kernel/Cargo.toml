@@ -1,0 +1,21 @@
+[package]
+name = "xnr-kernel"
+description = "Synthetic boot and spec/layout accessors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xnr-abi = { path = "../xnr-abi" }
+xnr-cpu = { path = "../xnr-cpu" }
+xnr-iocs = { path = "../xnr-iocs" }
+xnr-machine = { path = "../xnr-machine" }
+xnr-types = { path = "../xnr-types" }
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+winapi-util = "0.1.11"

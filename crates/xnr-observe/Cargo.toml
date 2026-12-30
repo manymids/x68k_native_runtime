@@ -1,0 +1,20 @@
+[package]
+name = "xnr-observe"
+description = "Read-only JSONL traces of calls and CPU steps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+xnr-cpu = { path = "../xnr-cpu" }
+xnr-kernel = { path = "../xnr-kernel" }
+
+[dev-dependencies]
+xnr-machine = { path = "../xnr-machine" }
+xnr-types = { path = "../xnr-types" }
+
+[lints]
+workspace = true

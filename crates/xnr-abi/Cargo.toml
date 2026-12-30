@@ -1,0 +1,16 @@
+[package]
+name = "xnr-abi"
+description = "Gateway entry and return for TRAP #15 and F-line (ADR-004)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xnr-cpu = { path = "../xnr-cpu" }
+xnr-machine = { path = "../xnr-machine" }
+xnr-types = { path = "../xnr-types" }
+
+[lints]
+workspace = true

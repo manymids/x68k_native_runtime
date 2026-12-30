@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.platform.contract.v1",
+  "title": "XNR Platform Unified Service Contract",
+  "description": "Canonical contract shared across CLI, GUI, Human68k (XNRSVC), MicroPython macros, and MCP.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "service_id",
+    "version",
+    "title",
+    "target",
+    "execution",
+    "mutates_state",
+    "capabilities",
+    "input_schema",
+    "output_schema",
+    "lifecycle",
+    "implementation"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "service_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "target": {
+      "enum": [
+        "env",
+        "vm",
+        "host",
+        "bus",
+        "job",
+        "macro"
+      ]
+    },
+    "execution": {
+      "enum": [
+        "sync",
+        "job"
+      ]
+    },
+    "mutates_state": {
+      "type": "boolean"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_*]+)*$"
+      }
+    },
+    "input_schema": {
+      "type": "object"
+    },
+    "output_schema": {
+      "type": "object"
+    },
+    "lifecycle": {
+      "enum": [
+        "draft",
+        "testing",
+        "trial",
+        "published",
+        "disabled"
+      ]
+    },
+    "implementation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "builtin"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "runtime",
+            "entry"
+          ],
+          "properties": {
+            "kind": {
+              "const": "macro"
+            },
+            "runtime": {
+              "const": "micropython"
+            },
+            "entry": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

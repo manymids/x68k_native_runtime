@@ -1,0 +1,3 @@
+# S2 draw. Written by make_scripts.py.
+run 4000
+snap drawn

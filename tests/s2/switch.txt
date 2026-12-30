@@ -1,0 +1,19 @@
+# S2 switch. Written by make_scripts.py.
+run 2500
+snap start
+tap down 3e
+run 20
+tap down 3e
+run 20
+tap down 3e
+run 20
+tap down 3e
+run 20
+run 60
+snap down
+tap up 3c
+run 20
+tap up 3c
+run 20
+run 60
+snap up

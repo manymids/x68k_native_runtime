@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.service.result.v1",
+  "title": "One XNR result",
+  "description": "The result of xnr run and of xnr invoke. The diff command reads this same object. stdout_base64 is the guest console bytes. Text VRAM cells are an artifact named text-cells and are not written into stdout. guest_steps counts machine steps. guest_cycles is virtual time, waits included. wall_ns is host time and differs from run to run. xnr run gives guest_steps only. Artifacts of xnr invoke are the files of the work mounts, named by their guest path. diagnostics say partial_artifacts when a stopped run left files. When status is exited, guest_exit_code is an integer. Otherwise it is null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "request_id",
+    "status",
+    "guest_exit_code",
+    "stdout_base64",
+    "stderr_base64",
+    "artifacts",
+    "diagnostics",
+    "usage"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "request_id": { "type": "string", "minLength": 1 },
+    "status": {
+      "enum": [
+        "exited",
+        "unsupported",
+        "guest_fault",
+        "host_error",
+        "invalid_request",
+        "timeout",
+        "resource_limit",
+        "cancelled"
+      ]
+    },
+    "guest_exit_code": { "type": ["integer", "null"] },
+    "stdout_base64": { "type": "string" },
+    "stderr_base64": { "type": "string" },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "media_type", "body_base64"],
+        "properties": {
+          "name": { "type": "string" },
+          "media_type": { "type": "string" },
+          "body_base64": { "type": "string" }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["guest_steps"],
+      "properties": {
+        "guest_steps": { "type": "integer", "minimum": 0 },
+        "guest_cycles": { "type": "integer", "minimum": 0 },
+        "output_bytes": { "type": "integer", "minimum": 0 },
+        "written_bytes": { "type": "integer", "minimum": 0 },
+        "created_files": {
+          "description": "Counts what was asked for, also when it was refused, so that a program that goes on failing ends.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "wall_ns": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

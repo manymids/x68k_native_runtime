@@ -1,0 +1,15 @@
+[package]
+name = "xnr-iocs"
+description = "IOCS services and the built-in ANK font"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2 = "0.10"
+xnr-machine = { path = "../xnr-machine" }
+
+[lints]
+workspace = true

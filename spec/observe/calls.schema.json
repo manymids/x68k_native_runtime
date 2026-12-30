@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.observe.calls.v1",
+  "title": "One line of the log of calls that `--trace` writes",
+  "description": "The same input gives the same lines, unless host_ns is wanted. seq has a gap where lines were left out. A line has no path of the host, and of guest memory only the words where a DOS call has its arguments. at_cycles and all other cycles are of the 10 MHz clock and start with the machine, which starts afresh after a program was stopped.",
+  "type": "object",
+  "required": ["schema_version", "run_id", "seq", "event", "cpu", "profile"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1, "pattern": "^[^\\\\/:]+$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "event": { "enum": ["program", "call", "end", "left_out"] },
+    "cpu": { "const": "m68000" },
+    "profile": { "const": "xvi" }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/program" },
+    { "$ref": "#/$defs/call" },
+    { "$ref": "#/$defs/end" },
+    { "$ref": "#/$defs/left_out" }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "long": { "type": "string", "pattern": "^[0-9A-F]{8}$" },
+    "address": { "type": "string", "pattern": "^[0-9A-F]{6}$" },
+    "word": { "type": "string", "pattern": "^[0-9A-F]{4}$" },
+    "program": {
+      "description": "The host has started a program. A program that another one starts is the call _EXEC of that one.",
+      "required": ["name"],
+      "properties": {
+        "event": { "const": "program" },
+        "name": { "type": "string", "description": "As it was given: the guest's path, or the name of the host's file without its folder and extension." }
+      }
+    },
+    "call": {
+      "required": ["at_cycles", "pc", "family", "id", "way", "before", "answer"],
+      "properties": {
+        "event": { "const": "call" },
+        "at_cycles": { "type": "integer", "minimum": 0, "description": "When it was made. Lines stand in the order in which the calls were over." },
+        "pc": { "type": "string", "pattern": "^[0-9A-F]{6}$", "description": "The word of the call. With way routine, two before the place the guest goes back to." },
+        "family": { "enum": ["dos", "iocs", "fe"] },
+        "id": { "type": "string", "pattern": "^([0-9A-F]{2}|[0-9A-F]{4})$", "description": "The word of a DOS or FE call, the function number of an IOCS call." },
+        "name": { "type": "string", "description": "As in spec/api, when the call has a name there." },
+        "way": { "enum": ["word", "routine"], "description": "By TRAP #15 or the F-line word, or by the address of XNR's own routine, which is where a guest's hook passes a call on." },
+        "in_driver": { "type": "boolean", "description": "A device driver of the guest made it while another call waited for the driver." },
+        "arguments": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/word" }, "description": "DOS only: the first words on the stack. How many are arguments is up to the call; the others are what lay there." },
+        "before": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["d", "a", "sr"],
+          "properties": {
+            "d": { "type": "array", "minItems": 8, "maxItems": 8, "items": { "$ref": "#/$defs/long" } },
+            "a": { "type": "array", "minItems": 8, "maxItems": 8, "items": { "$ref": "#/$defs/long" } },
+            "sr": { "$ref": "#/$defs/word" }
+          }
+        },
+        "answer": { "enum": ["done", "guest", "waits", "ended", "unsupported", "broken"], "description": "done: XNR did it. guest: a routine of the guest has it. waits: it waits, and has a second line when it is over. ended: it ended the program of the host. unsupported: XNR has no answer. broken: what the call needs in guest RAM is broken." },
+        "reason": { "type": "string", "description": "With unsupported and broken." },
+        "exit_code": { "type": "integer" },
+        "d0": { "type": "string", "pattern": "^[0-9A-F]{8}$", "description": "The result. A call that starts or ends a program has the first D0 of what goes on." },
+        "changed": {
+          "type": "object",
+          "description": "The other registers that are not as before.",
+          "patternProperties": { "^(d[1-7]|a[0-7])$": { "$ref": "#/$defs/long" }, "^sr$": { "$ref": "#/$defs/word" } },
+          "additionalProperties": false
+        },
+        "goes_to": { "type": "string", "pattern": "^[0-9A-F]{6}$", "description": "Where the guest goes on, when that is not behind the call." },
+        "cycles": { "type": "integer", "minimum": 1, "description": "Virtual time until the answer. None is 0." },
+        "cost_cycles": { "type": "integer", "minimum": 1, "description": "Virtual time the guest pays after the answer, with --time-policy fidelity. None is 0." },
+        "console_bytes": { "type": "integer", "minimum": 1 },
+        "file_bytes": { "type": "integer", "minimum": 1 },
+        "files_made": { "type": "integer", "minimum": 1 },
+        "host_ns": { "type": "integer", "minimum": 0, "description": "With --trace-time: how long the host took. It is not the same in two runs." }
+      }
+    },
+    "end": {
+      "required": ["status", "message"],
+      "properties": {
+        "event": { "const": "end" },
+        "status": { "description": "refused: a line that started nothing, so no program line is before it.", "enum": ["exited", "told_to_stop", "script_over", "refused", "unsupported", "guest_fault", "resource_limit", "timeout", "cancelled", "host_error"] },
+        "message": { "type": "string" }
+      }
+    },
+    "left_out": {
+      "required": ["lines"],
+      "properties": {
+        "event": { "const": "left_out" },
+        "lines": { "type": "integer", "minimum": 1, "description": "The log was full. So many lines are missing here; those after it are the last ones." }
+      }
+    }
+  }
+}

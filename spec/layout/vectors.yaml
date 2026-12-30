@@ -1,0 +1,102 @@
+# 例外ベクタとコール表の位置。
+# ベクタの用途は markdown-memory reference/x68k_datacystal_ref。
+# コール表の位置は run68x human68k.h（A02）。
+# 68000 は下位 24 ビットだけをアドレスとして使う。
+- id: vec_reset_ssp
+  offset: 0x00
+  width: 4
+  number: 0
+  name: reset_ssp
+  target: m68000
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_reset_pc
+  offset: 0x04
+  width: 4
+  number: 1
+  name: reset_pc
+  target: m68000
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_bus_error
+  offset: 0x08
+  width: 4
+  number: 2
+  name: bus_error
+  target: m68000
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_addr_error
+  offset: 0x0c
+  width: 4
+  number: 3
+  name: address_error
+  target: m68000
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_illegal
+  offset: 0x10
+  width: 4
+  number: 4
+  name: illegal_instruction
+  target: m68000
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_line_a
+  offset: 0x28
+  width: 4
+  number: 10
+  name: line_1010
+  meaning: "SX コール"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: vec_line_f
+  offset: 0x2c
+  width: 4
+  number: 11
+  name: line_1111
+  meaning: "Human68k DOS コールの入口"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "下位 24 ビットは 0x02d160。ROM の既定ハンドラ 0xff05e4 ではなく Human68k の RAM 内"
+  sources: [memory:x68k_datacystal_ref, m0_snapshot]
+- id: vec_traps
+  offset: 0x80
+  width: 64
+  number: null
+  name: trap_0_to_15
+  meaning: "ベクタ $20-$2F。trap #15（$2F、IOCS）を含む"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [memory:x68k_datacystal_ref]
+- id: tbl_iocs
+  offset: 0x400
+  width: 1024
+  number: null
+  name: iocs_vector_table
+  meaning: "IOCS コール番号×4 の飛び先。スーパーバイザ時のショートカットにも使う"
+  target: iplrom_1.1
+  status: verified
+  m0_observed: "tests/hle/thle1.s の IOCS _B_PRINT がこの表のエントリ経由で表示された"
+  sources: [A02, memory:x68k_datacystal_ref, m0_probe]
+  source_ref: "human68k.h IOCSCALL_ADRS_TABLE"
+- id: iw_iocs_fn
+  offset: 0xa0e
+  width: 2
+  name: iocs_function_slot
+  meaning: "TRAP #15 ディスパッチャがコールのあと $FFFF を書く"
+  target: iplrom_1.1
+  status: verified
+  sources: [ipl_image, cpu_test]
+- id: tbl_dos
+  offset: 0x1800
+  width: 1024
+  number: null
+  name: dos_vector_table
+  meaning: "DOS コール番号×4 の飛び先。$FFF0-$FFFF は通らない（reports/p0-api-ledger.md）"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "tests/hle/thle1.s と thle2.s の DOS コールがこの表と一致して動いた"
+  sources: [A02, m0_probe]
+  source_ref: "human68k.h DOSCALL_ADRS_TABLE"

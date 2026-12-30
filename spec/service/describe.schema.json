@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.service.describe.v1",
+  "title": "What xnr describe says",
+  "description": "calls are the low bytes of the calls the runtime answers, for some uses at least. Any other ends the run as unsupported. request_parts is the most of the characters , : [ and { a request may have outside its strings, about one for each value and name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "runtime",
+    "operations",
+    "modes",
+    "profiles",
+    "time_policies",
+    "encodings",
+    "output",
+    "guest_memory_bytes",
+    "limits",
+    "request_parts",
+    "line_bytes",
+    "env_bytes",
+    "calls",
+    "not_offered",
+    "applications",
+    "mounts"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "xnr"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "describe",
+          "invoke",
+          "cancel"
+        ]
+      }
+    },
+    "modes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "time_policies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "encodings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guest",
+        "args",
+        "streams"
+      ],
+      "properties": {
+        "guest": {
+          "type": "string"
+        },
+        "args": {
+          "type": "string"
+        },
+        "streams": {
+          "type": "string"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stderr",
+        "artifacts",
+        "observation"
+      ],
+      "properties": {
+        "stderr": {
+          "type": "string"
+        },
+        "artifacts": {
+          "type": "string"
+        },
+        "observation": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "guest_memory_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wall_ms",
+        "guest_cycles",
+        "output_bytes",
+        "written_bytes",
+        "created_files",
+        "artifact_bytes",
+        "request_bytes"
+      ],
+      "properties": {
+        "wall_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "guest_cycles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "output_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "written_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "artifact_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "request_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "request_parts": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "line_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "env_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "calls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dos",
+        "iocs",
+        "fe"
+      ],
+      "properties": {
+        "dos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fe": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "iocs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "not_offered": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "applications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "drive",
+          "mounts",
+          "fixed_env"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "drive": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "mounts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            }
+          },
+          "fixed_env": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "mounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "access",
+          "persistent",
+          "artifacts"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "access": {
+            "enum": [
+              "ro",
+              "rw"
+            ]
+          },
+          "persistent": {
+            "type": "boolean"
+          },
+          "artifacts": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

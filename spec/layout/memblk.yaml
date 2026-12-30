@@ -1,0 +1,46 @@
+# メモリブロックヘッダ（16 バイト、16 バイト境界）。出典 A02 = run68x human68k.h。
+# PSP の先頭 16 バイトもこの構造。
+- id: mb_prev
+  offset: 0x00
+  width: 4
+  endian: big
+  name: prev
+  meaning: "直前のメモリブロック。先頭なら 0"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP（0x8372）では 0"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h MEMBLK_PREV"
+- id: mb_parent
+  offset: 0x04
+  width: 4
+  endian: big
+  name: parent
+  meaning: "確保したプロセスの PSP。システム所有なら 0"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP では 0"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h MEMBLK_PARENT"
+- id: mb_end
+  offset: 0x08
+  width: 4
+  endian: big
+  name: end
+  meaning: "ブロックの終端アドレス"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP では 0x66000"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h MEMBLK_END"
+- id: mb_next
+  offset: 0x0c
+  width: 4
+  endian: big
+  name: next
+  meaning: "次のメモリブロック。末尾なら 0（tests/guest/mem/mem.c）"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP では end と同じ 0x66000"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h MEMBLK_NEXT"

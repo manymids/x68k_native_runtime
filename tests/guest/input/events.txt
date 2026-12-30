@@ -1,0 +1,24 @@
+# What the host does when the guest writes the number of the line at $FEC.
+# A key has the name the oracle knows and, for XNR, the X68000 key number.
+press a 1e
+release a 1e
+press lshift 70
+press b 2e
+release b 2e
+release lshift 70
+press up 3c
+release up 3c
+press f1 63
+release f1 63
+press return 1d
+release return 1d
+move 20 10
+move -7 -3
+move 100 60
+move -127 -128
+press-button left
+release-button left
+press-button right
+move 3 4
+release-button right
+press x 2b

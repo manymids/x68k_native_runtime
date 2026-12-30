@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permission is asked for. The program xnr is started as a file of its own, so it has to be unpacked. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="xnr.app"
+    android:versionCode="1" android:versionName="0.0.1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <application android:label="XNR" android:extractNativeLibs="true" android:allowBackup="false" android:isGame="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name=".ChooseActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".PlayActivity" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale|fontWeightAdjustment|touchscreen|mcc|mnc" />
+    </application>
+</manifest>

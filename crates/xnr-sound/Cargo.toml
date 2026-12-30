@@ -1,0 +1,18 @@
+[package]
+name = "xnr-sound"
+description = "Makes the sound of a YM2151 and an MSM6258 from what was written to them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xnr-machine = { path = "../xnr-machine" }
+ymfm-opm = { path = "../ymfm-opm" }
+
+[dev-dependencies]
+xnr-types = { path = "../xnr-types" }
+
+[lints]
+workspace = true

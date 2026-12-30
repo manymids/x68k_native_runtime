@@ -1,0 +1,52 @@
+# CGROM。出典は markdown-memory（メモリマップとフォント配置の実測メモ）。
+# ベースラインの cgrom.dat のハッシュは reports/p0-inventory.md。
+- id: cgrom_region
+  offset: 0xf00000
+  width: 786432
+  name: cgrom
+  meaning: "漢字・ANK フォント ROM。$F00000-$FBFFFF"
+  target: cgrom_baseline
+  status: verified
+  m0_observed: "keropi/cgrom.dat は 786432 バイト"
+  sources: [memory:x68k_hardware_dev_handbook, memory:goose_x68000_native_emulator, m0_snapshot]
+- id: cgrom_kanji16
+  offset: 0x00000
+  width: null
+  name: kanji_16x16
+  meaning: "CGROM 内オフセット。16x16 全角"
+  target: cgrom_baseline
+  status: specified_unverified
+  sources: [memory:goose_x68000_native_emulator]
+- id: cgrom_ank8
+  offset: 0x3a000
+  width: null
+  name: ank_8x8
+  meaning: "CGROM 内オフセット。8x8 半角"
+  target: cgrom_baseline
+  status: specified_unverified
+  sources: [memory:goose_x68000_native_emulator]
+- id: cgrom_ank16
+  offset: 0x3a800
+  width: null
+  name: ank_8x16
+  meaning: "CGROM 内オフセット。8x16 半角。グリフは code*16 バイト"
+  target: cgrom_baseline
+  status: verified
+  m0_observed: "0x3a800+0x41*16 の 16 バイトは文字 A の字形"
+  sources: [memory:goose_x68000_native_emulator, memory:px68k_windows_arcl_bootstrap, m0_snapshot]
+- id: cgrom_ank24
+  offset: 0x3d000
+  width: null
+  name: ank_8x24
+  meaning: "CGROM 内オフセット。8x24 半角。グリフは code*48 バイト"
+  target: cgrom_baseline
+  status: verified
+  m0_observed: "D2=$18 かつ D1=0 は $F3D000。D1=1 は $F3D030。D1=$41 は $F3DC30。reports/p1-fntadr.md"
+  sources: [memory:goose_x68000_native_emulator, m0_snapshot]
+- id: cgrom_kanji24
+  offset: 0x40000
+  width: null
+  name: kanji_24x24
+  target: cgrom_baseline
+  status: specified_unverified
+  sources: [memory:goose_x68000_native_emulator]

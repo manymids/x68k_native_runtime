@@ -1,0 +1,113 @@
+# S2 ed. Written by make_scripts.py.
+run 2500
+snap start
+tap h 23
+run 8
+tap e 13
+run 8
+tap l 26
+run 8
+tap l 26
+run 8
+tap o 19
+run 8
+tap space 35
+run 8
+tap x 2b
+run 8
+tap 6 07
+run 8
+tap 8 09
+run 8
+tap 0 0b
+run 8
+tap 0 0b
+run 8
+tap 0 0b
+run 8
+tap return 1d
+run 8
+tap t 15
+run 8
+tap h 23
+run 8
+tap e 13
+run 8
+tap space 35
+run 8
+tap q 11
+run 8
+tap u 17
+run 8
+tap i 18
+run 8
+tap c 2c
+run 8
+tap k 25
+run 8
+tap space 35
+run 8
+tap b 2e
+run 8
+tap r 14
+run 8
+tap o 19
+run 8
+tap w 12
+run 8
+tap n 2f
+run 8
+tap space 35
+run 8
+tap f 21
+run 8
+tap o 19
+run 8
+tap x 2b
+run 8
+tap return 1d
+run 8
+tap 1 02
+run 8
+tap 2 03
+run 8
+tap 3 04
+run 8
+tap 4 05
+run 8
+tap 5 06
+run 8
+tap space 35
+run 8
+tap 6 07
+run 8
+tap 7 08
+run 8
+tap 8 09
+run 8
+tap 9 0a
+run 8
+tap 0 0b
+run 8
+tap return 1d
+run 8
+run 60
+snap typed
+tap up 3c
+run 20
+tap up 3c
+run 20
+tap right 3d
+run 20
+tap right 3d
+run 20
+tap right 3d
+run 20
+tap a 1e
+run 8
+tap b 2e
+run 8
+tap c 2c
+run 8
+run 60
+snap edited

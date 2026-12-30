@@ -1,0 +1,176 @@
+# PSP（256 バイト、先頭 16 バイトはメモリブロック）。出典 A02 = run68x human68k.h / load.c BuildPsp。
+# オフセットは PSP 先頭から。
+- id: psp_size
+  offset: 0x00
+  width: 256
+  endian: null
+  name: psp
+  meaning: "PSP 全体。メモリブロックを含む"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h SIZEOF_PSP"
+- id: psp_env
+  offset: 0x10
+  width: 4
+  endian: big
+  name: env_ptr
+  meaning: "環境変数領域へのポインタ"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP では 0x66110。その先に 'path=\\;\\SYS;\\BIN;...' がある"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h PSP_ENV_PTR"
+- id: psp_cmdline
+  offset: 0x20
+  width: 4
+  endian: big
+  name: cmdline_ptr
+  meaning: "コマンドライン文字列へのポインタ"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_CMDLINE"
+- id: psp_bss
+  offset: 0x30
+  width: 4
+  endian: big
+  name: bss_ptr
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_BSS_PTR"
+- id: psp_heap
+  offset: 0x34
+  width: 4
+  endian: big
+  name: heap_ptr
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_HEAP_PTR"
+- id: psp_stack
+  offset: 0x38
+  width: 4
+  endian: big
+  name: stack_ptr
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_STACK_PTR"
+- id: psp_parent_sr
+  offset: 0x44
+  width: 2
+  endian: big
+  name: parent_sr
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_PARENT_SR"
+- id: psp_exit_pc
+  offset: 0x14
+  width: 4
+  endian: big
+  name: exit_pc
+  meaning: "終了したあとの戻り先"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "親の _EXEC の次の命令"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_ctrl_c
+  offset: 0x18
+  width: 4
+  endian: big
+  name: ctrl_c_pc
+  meaning: "CTRL+C で中断したときの行き先"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "親の PSP と同じ値"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_abort
+  offset: 0x1c
+  width: 4
+  endian: big
+  name: abort_pc
+  meaning: "エラーで中断したときの行き先"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "親の PSP と同じ値"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_parent_usp
+  offset: 0x3c
+  width: 4
+  endian: big
+  name: parent_usp
+  meaning: "親の USP"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "_EXEC を呼んだときの A7"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_parent_ssp
+  offset: 0x40
+  width: 4
+  endian: big
+  name: parent_ssp
+  meaning: "親の SSP"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "0x48 と同じ値。run68x の資料では 0x46 だが、M0 では合わない"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_abort_ssp
+  offset: 0x48
+  width: 4
+  endian: big
+  name: abort_ssp
+  meaning: "中断したときの SSP"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "0x40 と同じ値"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_traps
+  offset: 0x4c
+  width: 20
+  endian: null
+  name: trap_vectors
+  meaning: "起動したときの TRAP #10〜#14 のベクタ"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ベクタ $A8〜$B8 の値とみられる。値の意味は推定"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: psp_shell_flag
+  offset: 0x60
+  width: null
+  endian: null
+  name: shell_flag
+  meaning: "幅は資料にない"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_SHELL_FLAG"
+- id: psp_exefile_path
+  offset: 0x80
+  width: null
+  endian: null
+  name: exefile_path
+  meaning: "実行ファイルのパス文字列。終端までの可変長"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "ルート PSP では 'A:\\'"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h PSP_EXEFILE_PATH / load.c BuildPsp"
+- id: psp_exefile_name
+  offset: 0xc4
+  width: null
+  endian: null
+  name: exefile_name
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h PSP_EXEFILE_NAME"

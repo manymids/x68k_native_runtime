@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.service.request.v1",
+  "title": "One request to xnr invoke",
+  "description": "What to run, by the identifiers of the configuration. Nothing here is a path of the host. A request may ask for less than the configuration allows, never for more. args become one line, joined by one space; an argument with a space outside quotes is refused. A request may have at most request_parts (see describe) of the characters , : [ and { outside its strings. Without stdin_base64 handle 0 is a keyboard with nobody at it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "request_id",
+    "application",
+    "mode",
+    "profile",
+    "time_policy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "application": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "mode": {
+      "const": "app-only"
+    },
+    "profile": {
+      "const": "xvi-human302"
+    },
+    "time_policy": {
+      "const": "deterministic-test"
+    },
+    "args": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "stdin_base64": {
+      "type": "string"
+    },
+    "mounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "drive",
+          "ref",
+          "access"
+        ],
+        "properties": {
+          "drive": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "access": {
+            "enum": [
+              "ro",
+              "rw"
+            ]
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "wall_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "guest_cycles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "output_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "written_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "artifact_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

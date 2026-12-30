@@ -1,0 +1,165 @@
+# Provenance ledger (spec LIC-003). W0.3-a, 2026-12-13.
+# Required: source, commit, license (as displayed), usage.
+# "commit" is the tree we actually have. Files that live inside another
+# repository are pinned to that repository's commit, with the path noted.
+
+[[asset]]
+name = "arcl_windows_x68k (px68k)"
+source = "https://github.com/manymids/arcl_windows_x68k"
+commit = "33aa15b7a57db4bc1a8ef2abe93783d51952c555"
+license = "GPL-2.0 (root LICENSE). README extends the WinX68k and fmgen non-commercial terms to newly added code."
+usage = "Primary oracle (M0). Built with Sylvia/Olivia off and NO_MERCURY, plus the RTC epoch patch. ADR-001 has the XNR devices follow its behaviour. Its terms do not combine with any version of the GPL, so nothing of it may stay in XNR. On 2026-12-27 crates/xnr-machine/src/{dmac,midi,mfp,scc,sound,joystick,screen}.rs and crates/xnr-sound/src/{adpcm,lib}.rs, first written after reading it, were written again from docs/clean-room-specs.md. That document names no sources and held values and expressions equal to px68k, so it is no evidence of independence. On 2026-12-30 crates/xnr-machine/src/{fdc,rtc,scsi}.rs, which the first audit had missed, were replaced, and so were {dmac,midi,mfp,scc,joystick,sound,crtc,gvram,screen}.rs, crates/xnr-sound/src/{adpcm,lib}.rs and the device parts of crates/xnr-machine/src/lib.rs, all from the public documents in docs/device-sources.md. Where no document decides, some rules of the bus were chosen to fit what M0 shows from outside, without its source. The state of each module is in reports/license-audit.md."
+
+[[asset]]
+name = "C68K"
+source = "inside arcl_windows_x68k/px68k-libretro/m68000/c68k (from Yabause)"
+commit = "33aa15b7a57db4bc1a8ef2abe93783d51952c555"
+license = "GPL-2.0-or-later (c68k.h header, Copyright 2003-2004 Stephane Dallongeville, 2004 Theo Berkau)"
+usage = "68000 core of the primary oracle. ADR-001 keeps the XNR CPU on m68k-rs."
+
+[[asset]]
+name = "Musashi"
+source = "inside arcl_windows_x68k/px68k-libretro/m68000/musashi"
+commit = "33aa15b7a57db4bc1a8ef2abe93783d51952c555"
+license = "MIT-style permission notice (m68k.h, Copyright Karl Stenerud, Musashi 3.32)"
+usage = "68030/68040 core of the oracle. Its 68000 hook runs the fetched instruction before returning. ADR-001 keeps the XNR CPU on m68k-rs."
+
+[[asset]]
+name = "fmgen"
+source = "inside arcl_windows_x68k/px68k-libretro/fmgen (readme.txt, cisc 1998/2003)"
+commit = "33aa15b7a57db4bc1a8ef2abe93783d51952c555"
+license = "Author's own terms: attribution, freeware distribution, ship the readme unchanged, and prior consent for commercial or shareware use. Not a GPL."
+usage = "OPM/OPN synth linked into the oracle. Do not import into XNR; the commercial-consent clause does not combine with GPL. The first OPM timer of XNR was written after reading fmgen. crates/xnr-machine/src/sound.rs and crates/xnr-sound/src/{adpcm,lib}.rs were written again on 2026-12-27 from docs/clean-room-specs.md, by a subagent told not to read fmgen; there is no record that proves it. On 2026-12-30 they were replaced, from the public documents in docs/device-sources.md. See reports/license-audit.md."
+
+[[asset]]
+name = "Hatari CPU"
+source = "E:/windows_x68k_mcp/third_party/hatari_cpu_src (vendored; no commit of its own)"
+commit = "30b09c439472e27a54607d7650307873457d3ab8"
+license = "GPL-2.0-or-later (src/cpu/newcpu_common.c header; gpl.txt is the GPL-2.0 text)"
+usage = "Independent 68030 comparison inside windows_x68k_mcp. Not imported into XNR."
+
+[[asset]]
+name = "run68x"
+source = "https://github.com/kg68k/run68x"
+commit = "0ae44696d1c4dba60578c402a3293c2221352b7d"
+license = "GPL-2.0-or-later (README and per-file headers; three files from mattn/ansicolor-w32.c carry no GPL header and are not port targets)"
+usage = "First port source for DOS and FE. The notices are in THIRD_PARTY_NOTICES.md and in load.rs and memory.rs. Built as .oracle/run68x-build/Release/run68.exe. API ledger source A02. The ordinary .X loader follows load.c xfile_cnv and xrelocate. crates/xnr-kernel/src/memory.rs follows the rules of dos_memory.c (tryMalloc, Mfree, MfreeAll, Setblock), checked against M0. process.rs was written from M0; doscall.c Exec01 to Exec4 and KEEPPR were read for the argument order."
+
+[[asset]]
+name = "v68"
+source = "https://github.com/vampirefrog/v68"
+commit = "9cb11c34396a298f16c674bedb5295c91cdb4916"
+license = "GPL-3.0 (LICENSE file). Bundled Musashi is MIT-style. Submodule x68ksjis (fc80ba03) has no license text and is not adopted. docs/ bundles puni and is excluded."
+usage = "Comparison HLE and design reference (guest stub plus the $EA0000 doorbell). Not the port source. API ledger source A04 for call names."
+
+[[asset]]
+name = "Neetan"
+source = "https://github.com/neetandev/neetan"
+commit = "078abd94022763fdee54ddc63547dc1724bbbd2d"
+license = "BSD-3-Clause (LICENSE). Enabling mt32 makes the binary LGPL-2.1; sc55 makes it GPL-2.0-or-later (doc/building.md)."
+usage = "Option B, not selected (ADR-001). Clone is .oracle/src/neetan. Headless build works; HUMAN302 does not start because the SCSI ROM digest does not match. See reports/p0-neetan.md."
+
+[[asset]]
+name = "ymfm_oxide, the YM2151 part"
+source = "https://github.com/neetandev/neetan, crates/ymfm_oxide"
+commit = "078abd94022763fdee54ddc63547dc1724bbbd2d"
+license = "BSD-3-Clause (crates/ymfm-opm/LICENSE): neetan developer team 2026, Aaron Giles 2021. The notice has to go with a binary."
+usage = "Copied to crates/ymfm-opm and linked into xnr. The other chips, the saving of states and what only they need are left out. crates/xnr-sound uses it for the FM sound."
+
+[[asset]]
+name = "goose_sharp_x68000 (public)"
+source = "https://github.com/manymids/goose_sharp_x68000"
+commit = "f78a58b1cd45cfc395cbed57f1d894e89e5c09f8"
+license = "px68k-derived code GPL-2.0; OPM is a rewrite stated to follow fmgen's terms; the Goose compiler is Apache-2.0 (THIRD_PARTY_NOTICES.md)"
+usage = "Reference emulator and CPU test corpus (471/471). For what XNR once had from Goose, see the entry of the dev tree."
+
+[[asset]]
+name = "goose x68000 (dev tree)"
+source = "E:/OSS/goose/arcl_windows_x68k_goose"
+commit = "d13fa1ce29124af9aabe568a9f374398af4ed3b8"
+license = "Same notices as the public tree."
+usage = "Newer Goose X68000. CPU tests 595 pass, 2 failures are host directory listing, not the CPU. The first crates/xnr-machine/src/{fdc,rtc}.rs corresponded closely to x68k_fdc.goose and x68k_rtc.goose, which follow px68k and XEiJ. Both were replaced on 2026-12-30 from public documents (docs/device-sources.md). Nothing of it is meant to be in XNR now."
+
+[[asset]]
+name = "Goose compiler"
+source = "E:/OSS/goose"
+commit = "d13fa1ce29124af9aabe568a9f374398af4ed3b8"
+license = "Apache-2.0"
+usage = "Builds the Goose emulators. The built goose.exe reports v2026.3-141-gcce94b91."
+
+[[asset]]
+name = "m68k-xelf"
+source = "E:/windows_x68k_mcp/tools/elf2x68k/m68k-xelf (local GCC toolchain, same one as the W0.5 probes)"
+commit = "unversioned local install"
+license = "elf2x68k: BSD-3-Clause (Copyright (c) 2022, Yuichi Nakamura). newlib: BSD and similar. libgcc: GPL-3.0-or-later with the runtime exception. Parts of them are in the programs of tests/guest, and the notices are in tests/guest/LICENSES.txt. Not linked into the XNR binary."
+usage = "Builds tests/guest, including tests/guest/abi/abiprb.x."
+
+[[asset]]
+name = "xnr ANK 8x16"
+source = "tools/make_ank_font.rs in this repository. Letterforms were drawn for XNR and are not taken from CGROM."
+commit = "in-repo; content SHA-256 8ab12f50221d6ecefd39648462ff58b7ead1af6e81fb27d37469608fcdc3f70b"
+license = "GPL-3.0-or-later (same as this repository)"
+usage = "FONT-001 source (c). assets/fonts/xnr-ank-8x16.bin, 4096 bytes, 256 glyphs of 8x16. ASCII 0x21-0x7E and half-width kana 0xA1-0xDF are drawn. Other codes are a filled block."
+
+[[asset]]
+name = "m68k-rs"
+source = "https://github.com/benletchford/m68k-rs (spec A13 names isaiahpettingill/m68k; Cargo.toml repository is benletchford/m68k-rs)"
+commit = "540b6e070afa663d3d1e3094c433ff504e0537e8"
+license = "MIT (crate m68k 0.8.3)"
+usage = "XNR CPU selected by ADR-001 (option C). Linked from crates/xnr-cpu at this commit. Devices are ported separately and are not this crate."
+
+[[asset]]
+name = "Shinonome Gothic 16"
+source = "http://openlab.ring.gr.jp/efont/dist/shinonome/shinonome-0.9.11p1.tar.bz2 (bdf/shnmk16.bdf, shnm8x16r.bdf, shnm8x16a.bdf)"
+commit = "0.9.11p1; archive SHA-256 95663c95c92ba5765f63ccbdf033eb93b707be01812a989c548db943479c838f, same SHA-512 as the pkgsrc distinfo of ja-shinonome"
+license = "Public domain in effect: the authors declare that they do not exercise their rights. Text in assets/fonts/compat16/LICENSE.txt. The BDF says that some symbols follow the XFree86 font jiskanji16."
+usage = "FONT-001 source (b), 16 dots. tools/fonts/make_compat_font.py puts it in the CGROM layout as assets/fonts/compat16/glyphs.bin, SHA-256 ecbb3f706e6eecf4ad151739436d6b7ea8af3abb36d03864f96fe876fea8d378. Half-width hiragana and 8x8 are made by the script."
+
+[[asset]]
+name = "KH Dot Hibiya 24"
+source = "https://ftp.iij.ad.jp/pub/osdn.jp/users/8/8546/khdotfont-20150527.zip, linked from http://jikasei.me/font/kh-dotfont/ (KH-Dot-Hibiya-24.ttf, embedded bitmaps)"
+commit = "1.00.20150527; archive SHA-256 51b3798dd66a6a17905fbad58745cef5f2c2547dde1ee9c0a971536db724a04b"
+license = "SIL Open Font License 1.1. Copyright (c) Keitarou Hiraki, Font Silo. 1990-2015. No reserved font name is declared in the archive. Text in assets/fonts/compat24/OFL.txt"
+usage = "FONT-001 source (b), 24 dots. The same script makes assets/fonts/compat24/glyphs.bin, SHA-256 025969bc2bfd80579105a4563d599b58b553c2a8a69ba06835c19dbace9eb959. That file stays under the OFL and is not part of the GPL program text. Half-width hiragana, 12x12 and the shapes of $80 to $82 are made by the script."
+
+[[asset]]
+name = "winapi-util"
+source = "https://crates.io/crates/winapi-util (repository https://github.com/BurntSushi/winapi-util)"
+commit = "crate 0.1.11; Cargo.lock checksum c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+license = "Unlicense OR MIT"
+usage = "Dependency of crates/xnr-kernel on Windows only (2026-12-18, the user's choice A for W4.1). file::information gives the number of links and the identity of a host file or folder, so that the drive refuses hard links and checks that its folder is the one it holds (FS-004, T-SEC-001). Keeps unsafe code out of XNR."
+
+[[asset]]
+name = "windows-sys"
+source = "https://crates.io/crates/windows-sys (repository https://github.com/microsoft/windows-rs)"
+commit = "crate 0.61.2; Cargo.lock checksum ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+license = "MIT OR Apache-2.0"
+usage = "Pulled in by winapi-util on Windows. XNR does not call it directly."
+
+[[asset]]
+name = "windows-link"
+source = "https://crates.io/crates/windows-link (repository https://github.com/microsoft/windows-rs)"
+commit = "crate 0.2.1; Cargo.lock checksum f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+license = "MIT OR Apache-2.0"
+usage = "Pulled in by windows-sys on Windows. XNR does not call it directly."
+
+[[asset]]
+name = "Rust crates in Cargo.lock"
+source = "https://crates.io, by the versions and checksums of Cargo.lock"
+commit = "Cargo.lock"
+license = "Every crate is MIT or offers MIT, which XNR takes. unicode-ident adds Unicode-3.0 and only runs while building. The texts are in third_party/rust-licenses.txt, made by tools/licenses.py."
+usage = "serde, serde_json (itoa, memchr, zmij), sha2 (block-buffer, cfg-if, cpufeatures, crypto-common, digest, generic-array, typenum; libc on aarch64), and winapi-util on Windows are linked. proc-macro2, quote, serde_derive, syn, unicode-ident and version_check only run while building."
+
+[[asset]]
+name = "MicroPython"
+source = "https://github.com/micropython/micropython"
+commit = "tag v1.24.1"
+license = "MIT (Copyright (c) 2013-2024 Damien P. George). Parts of lib/ have other permissive licenses, listed in the LICENSE file of the source."
+usage = "tools/mpy/build.py builds target/mpy/mpy-worker.exe from it on the user's machine, with changes to the configuration of the Windows port. XNR runs it as a process of its own and does not link it. Neither the source nor the binary is in this repository."
+
+[[asset]]
+name = "XEiJ"
+source = "https://stdkmd.net/xeij/ (local copy, version 0.26.10.08)"
+commit = "release archive, no commit"
+license = "Author's own terms (license_XEiJ.txt, 2023-06-08): it and what derives from it may only be distributed free of charge. Does not combine with the GPL."
+usage = "Second emulator to compare with (tools/oracle/xeij*.py), run from outside. Do not import."

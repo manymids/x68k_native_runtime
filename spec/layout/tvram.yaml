@@ -1,0 +1,10 @@
+# テキスト VRAM。1024×1024、4 プレーン。出典は M0 実測（reports/p1-tvram.md）。
+- id: tvram_region
+  offset: 0xe00000
+  width: 524288
+  name: tvram
+  meaning: "テキスト画面。$E00000-$E7FFFF。プレーン間隔は $20000"
+  target: tvram_baseline
+  status: verified
+  m0_observed: "8x16 の A はプレーン 0 と 1。ゲスト番地は y*128+(x>>3)。reports/p1-tvram.md"
+  sources: [m0_snapshot]

@@ -1,0 +1,40 @@
+# ROM / OS / media (LIC-004: never commit)
+/keropi/
+/local-roms/
+*.XDF
+*.xdf
+*.2HD
+*.2hd
+*.HDF
+*.hdf
+*.HDS
+*.hds
+*.hdm
+*.HDM
+*.DIM
+*.dim
+*.D88
+*.d88
+*.DAT
+*.dat
+
+# Rust
+/target/
+**/target/
+
+# Generated / large outputs
+/reports/raw/
+*.log
+*.x.elf
+*.sys.elf
+
+# Editors / OS
+.vs/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Local oracle builds (px68k etc.)
+/.oracle/
+__pycache__/

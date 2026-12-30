@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xnr.observe.trace.v1",
+  "title": "One read-only XNR trace event",
+  "description": "P1 records the step entry, PC, registers and virtual cycles. Virtual time and host duration are omitted until the single clock exists. Events do not carry host paths or guest memory dumps.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "seq",
+    "cpu",
+    "profile",
+    "pc",
+    "entry",
+    "api_family",
+    "api_id",
+    "virtual_cycles",
+    "registers"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\\\/:]+$"
+    },
+    "seq": { "type": "integer", "minimum": 1 },
+    "cpu": { "const": "m68000" },
+    "profile": { "const": "xvi" },
+    "pc": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "entry": {
+      "enum": ["stepped", "gateway", "trap", "aline", "illegal", "breakpoint", "stopped"]
+    },
+    "api_family": {
+      "anyOf": [
+        { "type": "null" },
+        { "enum": ["iocs", "dos", "fe", "fline"] }
+      ]
+    },
+    "api_id": { "type": ["integer", "null"] },
+    "virtual_cycles": { "type": ["integer", "null"] },
+    "registers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["d", "a", "sr"],
+      "properties": {
+        "d": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        },
+        "a": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+        },
+        "sr": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    }
+  }
+}

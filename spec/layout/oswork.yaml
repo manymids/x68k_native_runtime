@@ -1,0 +1,230 @@
+# Human68k 3.02 OS ワーク。出典 A02 = run68x human68k.h（commit 0ae44696）。
+# 状態は W0.4-c で実測確認するまで specified_unverified。
+- id: osw_memory_end
+  offset: 0x1c00
+  width: 4
+  endian: big
+  name: memory_end
+  meaning: "実装メモリの終端アドレス"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "0x200000（基準構成の 2MB と一致）"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h OSWORK_MEMORY_END"
+- id: osw_root_psp
+  offset: 0x1c04
+  width: 4
+  endian: big
+  name: root_psp
+  meaning: "Human68k 本体の PSP アドレス"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "0x8372（run68x の HUMAN_PSP と同じ）"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h OSWORK_ROOT_PSP / HUMAN_PSP"
+- id: osw_human_tail
+  offset: 0x1c24
+  width: 4
+  endian: big
+  name: human_tail
+  meaning: "Human68k 本体の末尾+1。ドライバ読み込みで動く"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "0x647c6。初期値の定数 0x1407a より大きく、メモリ終端 0x200000 より小さい"
+  sources: [A02, m0_snapshot]
+  source_ref: "human68k.h OSWORK_HUMAN_TAIL"
+- id: osw_last_exec_psp
+  offset: 0x1caa
+  width: 4
+  endian: big
+  name: last_exec_psp
+  meaning: "最後に _EXEC で読み込んだプログラムのメモリブロック。子が終わっても戻らないので、実行中のプロセスではない"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "tests/guest/exec/exec.c。子の終了後、_GETPDB は親を返すが、$1CAA は子のままだった（2026-12-18、IOCS.X の有無とも）"
+  sources: [m0_snapshot]
+  source_ref: "tests/guest/exec/exec.c"
+- id: osw_size
+  offset: 0x1c00
+  width: 1024
+  endian: null
+  name: oswork_area
+  meaning: "OS ワーク領域全体の大きさ"
+  target: human68k_3.02
+  status: specified_unverified
+  sources: [A02]
+  source_ref: "human68k.h SIZEOF_OSWORK"
+- id: osw_m3_current_folder
+  offset: 0xd00
+  width: 66
+  endian: null
+  name: m3_current_folder
+  meaning: "M3 のドライブ A のカレントディレクトリ。先頭の \\ とドライブを除き、0 で終わる。Human68k ではなく M3 の置き場所（SYS-006）"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_current_psp
+  offset: 0xd44
+  width: 4
+  endian: big
+  name: m3_current_psp
+  meaning: "実行中のプロセスのメモリブロック。Human68k での置き場所は分かっておらず、M3 の置き場所である（SYS-006）"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_exit_code
+  offset: 0xd48
+  width: 4
+  endian: big
+  name: m3_exit_code
+  meaning: "最後に終わった子の終了コード（_WAIT の値）。M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_current_drive
+  offset: 0xd50
+  width: 2
+  endian: big
+  name: m3_current_drive
+  meaning: "現在のドライブ。A が 0。M3 の置き場所である（SYS-006）"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_other_folders
+  offset: 0xd54
+  width: 198
+  endian: null
+  name: m3_other_folders
+  meaning: "ドライブ B、C、D のカレントディレクトリ。それぞれ m3_current_folder と同じ形で、66 バイトずつ続く"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_key_pending
+  offset: 0xe1c
+  width: 32
+  endian: null
+  name: m3_key_pending
+  meaning: "DOS の入力がまだ渡していない文字。押したキーが何文字かを返すときの残りと、先読み（_INPOUT $FE、_KEYSNS、_KEYCTRL 1）した文字。0 で終わる。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_key_row
+  offset: 0xe3c
+  width: 1
+  endian: null
+  name: m3_key_row
+  meaning: "_CONCTRL 14 が決める 31 行目の使い方。0 はファンクションキー、1 はシフト時のファンクションキー、2 は空き、3 は文字の行。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_screen_mode
+  offset: 0xe3d
+  width: 1
+  endian: null
+  name: m3_screen_mode
+  meaning: "_CONCTRL 16 が決める画面モード、0 から 5。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_break_check
+  offset: 0xe3e
+  width: 1
+  endian: null
+  name: m3_break_check
+  meaning: "_BREAKCK が決める中断の調べ方、0 から 2。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_dos_frames
+  offset: 0xe40
+  width: 64
+  endian: big
+  name: m3_dos_frames
+  meaning: "途中の DOS の呼出しの枠の番地、16 段まで。順は in_dos の数。横取りされずに待っている呼出しは 0。CTRL+C は最初の枠へ戻る。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_key_table
+  offset: 0x2100
+  width: 712
+  endian: null
+  name: m3_key_table
+  meaning: "_FNCKEY のキー定義。1 から 20 が 32 バイトずつ、21 から 32 が 6 バイトずつ。M0 の置き場所は分かっておらず、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_dos_vectors
+  offset: 0x1800
+  width: 1024
+  endian: big
+  name: dos_vectors
+  meaning: "DOS の処理先の表、$FF00 から $FFFF まで 4 バイトずつ。_INTVCS と _INTVCG が扱い、呼出しのたびに読まれる。$FFF0 から $FFF2 は実行中のプロセスの PSP の写し"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "_INTVCG の 256 個の答えと、この表の 256 個の値が同じ（2026-12-24）"
+  sources: [m0_measured]
+- id: osw_m3_dos_routines
+  offset: 0x2400
+  width: 1024
+  endian: null
+  name: m3_dos_routines
+  meaning: "DOS の処理先の、M3 での場所。番号ごとに RTS と NOP。ここへ来ると XNR が処理する。M0 では HUMAN.SYS の中にあり、番地は違う"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_in_dos
+  offset: 0x1c08
+  width: 2
+  endian: big
+  name: in_dos
+  meaning: "途中の DOS の呼出しの数。_INDOSFLG がこの番地を返す。M3 は、横取りした処理の間と、待っている呼出しの間だけ数える"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "_INDOSFLG = $1C08。横取りした $FF30 の中で 1、外で 0（2026-12-24）"
+  sources: [m0_measured]
+- id: osw_dos_number
+  offset: 0x1c0a
+  width: 1
+  endian: null
+  name: dos_number
+  meaning: "途中の DOS の呼出しの番号の下位"
+  target: human68k_3.02
+  status: verified
+  m0_observed: "横取りした $FF30 の中で $30（2026-12-24）"
+  sources: [m0_measured]
+- id: osw_m3_random
+  offset: 0x2800
+  width: 114
+  endian: null
+  name: m3_random
+  meaning: "FLOAT の乱数の表。次に使う場所（2 バイト）、使えることの印（2 バイト）、55 個の値（2 バイトずつ）。M0 ではドライバーの中にあり、M3 の置き場所である"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_driver_work
+  offset: 0x2900
+  width: 1536
+  endian: null
+  name: m3_driver_work
+  meaning: "ドライバーへの要求の置き場所。要求（32 バイト）、1 文字の受け渡し（$2920）、INIT の引数（$2930 から）、セクター 1 つ（$2B00 から 1,024 バイト）。M0 では HUMAN.SYS の中にある"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_file_blocks
+  offset: 0x3000
+  width: 2976
+  endian: null
+  name: m3_file_blocks
+  meaning: "DOS $FFAC（_GET_FCB_ADR）が番地を返す、開いたファイルの情報。96 バイトずつ 31 個。呼ぶたびに書き直す。M0 では HUMAN.SYS の中にある"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]
+- id: osw_m3_devices
+  offset: 0x6900
+  width: 24
+  endian: null
+  name: m3_devices
+  meaning: "装置の列の先頭。NUL の見出し（次の番地、属性、処理先 2 つ、名前）22 バイトと RTS。常駐プログラムが $6800 から探し、自分をつなぐ。M0 では HUMAN.SYS の中にある"
+  target: xnr_m3
+  status: specified_unverified
+  sources: [xnr]

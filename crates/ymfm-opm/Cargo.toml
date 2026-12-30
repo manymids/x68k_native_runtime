@@ -1,0 +1,11 @@
+[package]
+name = "ymfm-opm"
+description = "The YM2151 of ymfm_oxide, a Rust version of ymfm"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license-file = "LICENSE"
+publish = false
+
+[lints]
+workspace = true
