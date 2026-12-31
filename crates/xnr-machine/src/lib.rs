@@ -76,6 +76,9 @@ pub struct Hardware {
     pub olivia: bool,
     /// The Mercury Unit at `$ECC000`.
     pub mercury: bool,
+    /// Run the 68000 without the waits of the bus (the refresh of the DRAM
+    /// and the slower devices), as XNR did before it had them.
+    pub no_bus_waits: bool,
 }
 
 impl From<CpuModel> for Hardware {
@@ -223,6 +226,10 @@ pub struct RamBus {
     /// The processor that drives this bus. The bus itself keeps 24 address
     /// lines: the CPU adapter refuses what lies above them on a wide CPU.
     cpu_model: CpuModel,
+    /// Whether the accesses of a 68000 wait as on the X68000.
+    bus_waits: bool,
+    /// Waits not yet paid, in 1/40 of a CPU cycle.
+    owed_wait40: u32,
 }
 
 impl RamBus {
@@ -275,6 +282,8 @@ impl RamBus {
             mercury_asks: false,
             finished: None,
             cpu_model: CpuModel::Mc68000,
+            bus_waits: true,
+            owed_wait40: 0,
         }
     }
 
@@ -493,6 +502,7 @@ impl RamBus {
     pub fn fit(&mut self, hardware: Hardware) {
         self.set_cpu_model(hardware.cpu);
         self.set_clock_mhz(hardware.cpu.default_clock_mhz());
+        self.set_bus_waits(!hardware.no_bus_waits);
         if hardware.sylvia {
             self.map_sylvia();
         }
@@ -518,6 +528,33 @@ impl RamBus {
 
     pub fn cpu_model(&self) -> CpuModel {
         self.cpu_model
+    }
+
+    /// Let the accesses of a 68000 wait as on the X68000, or not.
+    pub fn set_bus_waits(&mut self, on: bool) {
+        self.bus_waits = on;
+        self.owed_wait40 = 0;
+    }
+
+    pub fn bus_waits(&self) -> bool {
+        self.bus_waits
+    }
+
+    /// The CPU makes `accesses` bus cycles at `address`. On the X68000 the
+    /// 68000 waits there: for the refresh of the DRAM, and for the slower
+    /// devices. A 68030 here has no waits.
+    pub fn wait_for(&mut self, address: GuestAddr, accesses: u32) {
+        if self.bus_waits && self.cpu_model == CpuModel::Mc68000 {
+            self.owed_wait40 += bus::wait40(self.physical(address)) * accesses;
+        }
+    }
+
+    /// The whole cycles of the waits since the last call. The rest of a
+    /// cycle stays owed.
+    pub fn take_waits(&mut self) -> i32 {
+        let cycles = self.owed_wait40 / 40;
+        self.owed_wait40 %= 40;
+        cycles as i32
     }
 
     /// Current CPU operating clock in MHz.
@@ -825,9 +862,11 @@ keep!(RamBus {
     midi, area, system, ppi, ioc, video, sprite, sylvia, olivia, mercury,
     mercury_asks,
     has_printer_port, has_sasi, has_scsi, has_rom_gap, adpcm_asks, dma_works, pace,
-    first_fault, deliver_interrupts, clock_mhz, clock_rem,
+    first_fault, deliver_interrupts, clock_mhz, clock_rem, owed_wait40,
 } but {
     mask, cgrom, ipl, own_roms, screen, heard, cpu_model, finished,
+    // How the host runs the bus.
+    bus_waits,
 });
 
 #[cfg(test)]

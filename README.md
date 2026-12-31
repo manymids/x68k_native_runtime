@@ -55,6 +55,8 @@ MYGAME.X
 
 To run software as on an X68030, add `--cpu 68030` (or `68ec030`, `68ec030+fpu`, `68040`) to `game.txt`, each word on its own line. `--ext sylvia,olivia` adds the Sylvia and Olivia engines. The same lines work in the Android and Linux apps.
 
+A 68000 waits on the bus as on the X68000: 1/8 of a cycle on every access to the DRAM for its refresh, and more at the slower devices, as XEiJ 0.26 counts them. `xnr run`, `shell`, `play`, `mcp` and `scenario` take `--no-bus-wait` to run without the waits, as before; the apps and `game.txt` do not take it yet. A 68030 has no waits here.
+
 In the Windows app the processor, Sylvia/Olivia and the Mercury Unit can also be chosen in the 「CPU」 and 「拡張」 (Extensions) menus (68000 and no extension at first). What `game.txt` says wins.
 
 Your software appears in the 「ファイル」 (File) menu. The original files are never changed: the software runs on a copy in `saves`, and what it saves stays there.

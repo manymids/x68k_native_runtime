@@ -256,6 +256,10 @@ fn options<'a>(
             ext_drives = true;
             continue;
         }
+        if flag == "--no-bus-wait" {
+            hardware.no_bus_waits = true;
+            continue;
+        }
         if trace.takes(&flag) {
             continue;
         }
@@ -555,7 +559,11 @@ pub fn scenario_m3_command(mut args: impl Iterator<Item = String>, usage: &str) 
                 before.extend(args.next());
                 continue;
             }
-            // The other options are read later, and this one may stand among these.
+            // The other options are read later, and these may stand among them.
+            "--no-bus-wait" => {
+                rest.push(flag);
+                continue;
+            }
             "--memory" | "--clock" | "--cpu" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()));
                 continue;

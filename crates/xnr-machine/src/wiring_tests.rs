@@ -627,6 +627,7 @@ fn the_engines_of_serenity_are_there_only_when_mapped() {
         sylvia: true,
         olivia: true,
         mercury: false,
+        no_bus_waits: false,
     });
     assert_eq!(bus.engines(), (true, true));
     assert_eq!(bus.clock_mhz(), 25);
@@ -644,6 +645,7 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
         sylvia: true,
         olivia: false,
         mercury: false,
+        no_bus_waits: false,
     });
     bus.show_screen();
     // A 2 × 2 picture of white at $8000.
@@ -758,4 +760,27 @@ fn a_timer_of_the_mercury_unit_asks_at_level_4() {
     assert_eq!(bus.pending_interrupt(), Some(4));
     assert_eq!(bus.acknowledge_interrupt(4), Some(0x44));
     assert_eq!(bus.pending_interrupt(), None);
+}
+
+/// The waits of the 68000 by place, in 1/40 of a cycle: DRAM 1/8, TVRAM 2,
+/// the DMA controller 15, the sprite registers 3.75, the SRAM 2 twice.
+#[test]
+fn the_68000_waits_by_place() {
+    let mut bus = RamBus::xvi();
+    for (address, cycles) in [
+        (0x0000_1000, 0),
+        (0x00E0_0000, 2),
+        (0x00E8_4000, 15),
+        (0x00EB_0000, 3),
+        (0x00ED_0000, 2),
+    ] {
+        bus.wait_for(GuestAddr(address), 1);
+        assert_eq!(bus.take_waits(), cycles, "{address:06X}");
+    }
+    // Eight refreshes are one cycle.
+    bus.wait_for(GuestAddr(0x1000), 8);
+    assert_eq!(bus.take_waits(), 1);
+    bus.set_bus_waits(false);
+    bus.wait_for(GuestAddr(0x00E8_4000), 1);
+    assert_eq!(bus.take_waits(), 0);
 }

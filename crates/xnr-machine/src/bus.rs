@@ -103,8 +103,36 @@ impl Place {
     }
 }
 
+/// The wait of one access of a 68000 at a physical address, in 1/40 of a
+/// cycle: what XEiJ 0.26 charges at 10 MHz. The refresh of the DRAM costs
+/// 1/8 of a cycle on every access below `$C00000`. The SRAM counts twice, as
+/// in XEiJ. The sprite registers and the pattern area are what loops of word
+/// accesses take there in XEiJ 0.26.10.08.
+pub(crate) fn wait40(address: u32) -> u32 {
+    match address {
+        0..=0x00BF_FFFF => 5,
+        0x00C0_0000..=0x00DF_FFFF => 44,
+        0x00E0_0000..=0x00E7_FFFF => 80,
+        0x00E8_0000..=0x00E8_1FFF => 40,
+        0x00E8_2000..=0x00E8_23FF => 104,
+        0x00E8_2400..=0x00E8_3FFF => 24,
+        0x00E8_4000..=0x00E8_5FFF => 600,
+        0x00E8_6000..=0x00E8_7FFF => 40,
+        0x00E8_8000..=0x00E8_9FFF => 172,
+        0x00E8_A000..=0x00E8_BFFF => 68,
+        0x00E8_C000..=0x00E8_FFFF => 40,
+        0x00E9_0000..=0x00E9_7FFF => 68,
+        0x00E9_8000..=0x00E9_9FFF => 240,
+        0x00E9_A000..=0x00E9_DFFF => 68,
+        0x00EB_0000..=0x00EB_07FF => 150,
+        0x00EB_8000..=0x00EB_FFFF => 125,
+        0x00ED_0000..=0x00ED_3FFF => 80,
+        _ => 40,
+    }
+}
+
 impl RamBus {
-    fn physical(&self, address: GuestAddr) -> u32 {
+    pub(crate) fn physical(&self, address: GuestAddr) -> u32 {
         address.on_bus(self.mask).0
     }
 
