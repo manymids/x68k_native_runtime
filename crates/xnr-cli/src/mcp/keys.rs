@@ -143,8 +143,9 @@ pub const PAD: [(&str, u8); 6] = [
     ("down", 0x02),
     ("left", 0x04),
     ("right", 0x08),
-    ("a", 0x40),
-    ("b", 0x20),
+    // 8255 port A: bit 5 is trigger A (JS6), bit 6 is trigger B (JS7).
+    ("a", 0x20),
+    ("b", 0x40),
 ];
 
 pub const BUTTONS: [(&str, u8); 2] = [("left", 1), ("right", 2)];

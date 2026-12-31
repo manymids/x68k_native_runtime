@@ -530,7 +530,7 @@ fn joysticks_and_the_mouse_get_to_the_program() {
     client.tool("arcl_mouse", json!({"action": "press", "button": "left"}));
     client.run(5);
     // What is down has its bit clear.
-    assert_eq!(client.memory(&at("stick"), 4), "000000bb");
+    assert_eq!(client.memory(&at("stick"), 4), "000000db");
     assert_eq!(client.memory(&at("second"), 4), "000000fe");
     assert_eq!(&client.memory(&at("mouse"), 4)[4..6], "ff");
     let held = client.tool("arcl_input_state", json!({}));
