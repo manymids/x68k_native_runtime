@@ -335,6 +335,28 @@ impl<'a> Running<'a> {
         self.machine.cpu.usp()
     }
 
+    /// Write one register as a debugger does: `d0`-`d7`, `a0`-`a7` (a7 is the
+    /// stack pointer in use), `sr` (whose supervisor bit swaps a7 and the
+    /// stack pointer of the user) or `pc`. Whether the name is one of these.
+    pub fn set_register(&mut self, name: &str, value: u32) -> bool {
+        let cpu = &mut self.machine.cpu;
+        let number = |prefix: char| {
+            name.strip_prefix(prefix)
+                .and_then(|digit| digit.parse::<usize>().ok())
+                .filter(|number| *number < 8 && name.len() == 2)
+        };
+        match name {
+            "pc" => cpu.set_pc(GuestAddr(value & 0x00FF_FFFF)),
+            "sr" => cpu.set_sr(value as u16),
+            _ => match (number('d'), number('a')) {
+                (Some(reg), _) => cpu.set_d(reg, value),
+                (_, Some(reg)) => cpu.set_a(reg, value),
+                _ => return false,
+            },
+        }
+        true
+    }
+
     pub fn ram_len(&self) -> u32 {
         self.machine.bus.ram_len()
     }

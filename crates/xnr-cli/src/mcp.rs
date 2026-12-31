@@ -129,6 +129,7 @@ fn types(schema: &Value, arguments: &Body) -> Result<(), String> {
         let Some(rule) = schema["properties"].get(name) else {
             continue;
         };
+        // No type, or more than one, is an integer or a string.
         let fits = match rule["type"].as_str() {
             Some("integer") => value.is_i64(),
             Some("string") => value.is_string(),
@@ -195,17 +196,21 @@ fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
 /// `0X` or `$` before it or `h` or `H` after it. A string with none of these
 /// is no address, neither decimal nor hex.
 fn address(value: &Value) -> Option<u32> {
-    let number = match value {
+    value32(value).filter(|at| *at < 0x100_0000)
+}
+
+/// A value of 32 bits: an integer, or hex as an address is written.
+fn value32(value: &Value) -> Option<u32> {
+    match value {
         Value::String(text) => {
             let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
             let digits = digits.or_else(|| text.strip_prefix('$'));
             let digits = digits.or_else(|| text.strip_suffix(['h', 'H']))?;
             let plain = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
-            u64::from_str_radix(digits, 16).ok().filter(|_| plain)?
+            u32::from_str_radix(digits, 16).ok().filter(|_| plain)
         }
-        value => value.as_u64()?,
-    };
-    u32::try_from(number).ok().filter(|at| *at < 0x100_0000)
+        value => u32::try_from(value.as_u64()?).ok(),
+    }
 }
 
 fn hex(value: impl Into<u32>) -> Value {
@@ -890,6 +895,49 @@ impl<'a> Machine<'a> {
                 })))
             }
             "arcl_registers" => Ok(self.registers()),
+            "arcl_write_registers" => {
+                self.alive()?;
+                let mut wanted = Vec::new();
+                for (name, value) in arguments {
+                    let wide = if name == "sr" { 0xFFFF } else { u32::MAX };
+                    let number = value32(value).filter(|number| *number <= wide);
+                    let number = number.ok_or_else(|| {
+                        format!("`{name}` must be an integer or hex with 0x, $ or h, at most 0x{wide:x}")
+                    })?;
+                    let order = match name.as_str() {
+                        "sr" => 0,
+                        "pc" => 2,
+                        _ => 1,
+                    };
+                    wanted.push((order, name.clone(), number));
+                }
+                if wanted.is_empty() {
+                    return Err("give at least one register".into());
+                }
+                wanted.sort();
+                for (_, name, number) in &wanted {
+                    self.running.set_register(name, *number);
+                }
+                let mut said = self.registers();
+                let names: Vec<_> = wanted.into_iter().map(|(_, name, _)| name).collect();
+                said.insert("written".to_string(), names.into());
+                Ok(said)
+            }
+            "arcl_stack" => {
+                let sp = self.running.regs().a[7] & 0x00FF_FFFF;
+                let mut words = Vec::new();
+                for index in 0..number("count").unwrap_or(16) as u32 {
+                    let at = sp + index * 4;
+                    let Ok(bytes) = self.running.read(at, 4) else {
+                        break;
+                    };
+                    let value = bytes
+                        .iter()
+                        .fold(0, |all, byte| all << 8 | u32::from(*byte));
+                    words.push(json!({"address": hex(at), "value": hex(value)}));
+                }
+                Ok(body(json!({"sp": hex(sp), "words": words})))
+            }
             "arcl_read_mem" => {
                 let (from, length) = (place("address").unwrap_or(0), number("length"));
                 let bytes = self.running.read(from, length.unwrap_or(16) as u32);

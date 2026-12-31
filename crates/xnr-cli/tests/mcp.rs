@@ -269,7 +269,7 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
     };
     let mut all = place.client(&["--allow-write"], "KEYS.X");
     let known = names(&mut all);
-    assert_eq!(known.len(), 25);
+    assert_eq!(known.len(), 27);
     for name in &known {
         let error = all.failure(name, json!({"no such": 1}));
         let text = error["message"].as_str().unwrap();
@@ -282,14 +282,17 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
         let result = all.whole(name, json!({}));
         let text = result["content"][0]["text"].as_str().unwrap();
         assert!(
-            result["isError"].is_null() || text.contains("is missing") || text.contains("either"),
+            result["isError"].is_null()
+                || text.contains("is missing")
+                || text.contains("either")
+                || text.contains("at least one"),
             "{text}"
         );
     }
     let mut plain = place.client(&[], "KEYS.X");
     let without: Vec<_> = known
         .iter()
-        .filter(|name| *name != "arcl_write_mem")
+        .filter(|name| !name.starts_with("arcl_write_"))
         .collect();
     assert_eq!(names(&mut plain).iter().collect::<Vec<_>>(), without);
     let write = json!({"name": "arcl_write_mem", "arguments": {"address": 0, "data": "00"}});
@@ -1293,4 +1296,49 @@ fn a_run_stops_where_memory_is_read_or_touched() {
     assert_eq!(said["stop_reason"], "frames");
     let list = client.tool("arcl_breakpoint", json!({"action": "list"}));
     assert_eq!(list["breakpoints"][0]["type"], "read");
+}
+
+#[test]
+fn registers_are_written_and_the_stack_is_read() {
+    let place = Place::new("registers");
+    let mut client = place.client(&["--allow-write"], "KEYS.X");
+    client.run(2);
+    let before = client.tool("arcl_registers", json!({}));
+    let written = client.tool(
+        "arcl_write_registers",
+        json!({"d3": "0x12345678", "a2": 4096, "d7": "$ffffffff"}),
+    );
+    assert_eq!(
+        (&written["d3"], &written["a2"], &written["d7"]),
+        (&json!("0x12345678"), &json!("0x1000"), &json!("0xffffffff"))
+    );
+    assert_eq!(written["written"], json!(["a2", "d3", "d7"]));
+    assert_eq!(written["pc"], before["pc"]);
+    for wrong in [
+        json!({"d0": "12"}),
+        json!({"sr": "0x10000"}),
+        json!({"d0": -1}),
+        json!({"x9": 1}),
+        json!({}),
+    ] {
+        assert_eq!(
+            client.failure("arcl_write_registers", wrong)["code"],
+            "bad_argument"
+        );
+    }
+    // Nothing of a call that was refused is written.
+    let call = json!({"d1": 5, "d2": "nothing"});
+    client.refused("arcl_write_registers", call);
+    let now = client.tool("arcl_registers", json!({}));
+    assert_eq!(now["d1"], before["d1"]);
+
+    let sp = u32::from_str_radix(&before["a7"].as_str().unwrap()[2..], 16).unwrap();
+    client.tool("arcl_write_mem", json!({"address": sp, "data": "cafef00d"}));
+    let stack = client.tool("arcl_stack", json!({"count": 2}));
+    assert_eq!(stack["sp"], format!("0x{sp:x}"));
+    assert_eq!(stack["words"][0]["value"], "0xcafef00d");
+    assert_eq!(stack["words"][1]["address"], format!("0x{:x}", sp + 4));
+    let mut plain = place.client(&[], "KEYS.X");
+    let call = json!({"name": "arcl_write_registers", "arguments": {"d0": 1}});
+    assert_eq!(plain.ask("tools/call", call)["error"]["code"], -32602);
 }
