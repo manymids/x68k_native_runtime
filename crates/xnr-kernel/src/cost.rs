@@ -569,7 +569,7 @@ fn dos(call: u8, sp: u32, place: Place, ram: &[u8]) -> u64 {
     // More for a character than IOCS takes for it.
     const PRINTED: u64 = 3_760;
     let to_console = |handle: u64| matches!(handle, 1 | 2);
-    let bytes = |count: u64| 5_400 + 43 * count.min(0x0100_0000) / 2;
+    let bytes = transfer;
     match call {
         0x01 | 0x06..=0x08 | 0x0A..=0x0C => 2_600,
         0x02 => 900 + shown([word(ram, sp, 0) as u8], place, PRINTED),
@@ -602,6 +602,11 @@ fn dos(call: u8, sp: u32, place: Place, ram: &[u8]) -> u64 {
         0x53 => 1_670,
         _ => 1_000,
     }
+}
+
+/// `_READ` or `_WRITE` of so many bytes to or from a file.
+pub(crate) fn transfer(count: u64) -> u64 {
+    5_400 + 43 * count.min(0x0100_0000) / 2
 }
 
 /// A call of the floating-point driver, for numbers of an ordinary size.
