@@ -99,6 +99,17 @@ target/release/xnr shell --drive tests/guest/hello
 
 `xnr` だけを打つと、すべてのコマンドと引数が出ます。
 
+### MCP(ARCL v0.6)
+
+`xnr mcp` は ARCL 共通仕様 v0.6([arcl_common_spec.md](arcl_common_spec.md) の 12 章)を標準入出力で話します。`arcl_status` は `"arcl_spec": "0.6"` を返します。
+
+- オプション: `--layers l0,l1,l2`(control は常に有効)、`--allow-write`(`arcl_write_mem` と `arcl_write_registers` に必要)、`--out フォルダー`(`path` で名前を付けるファイル)、`--state-dir フォルダー`(名前付きの状態)、`--call-seconds N`。
+- 名前付きの状態: `arcl_save_state {"slot": "名前"}` は `名前.state`(英数字と `_` `-`、64 文字まで)を `--state-dir` に、`--state-dir` が無ければ `--out` の中の `arcl-state` に置きます。同じ名前でもう一度保存すると上書きし、ファイルはサーバが終わっても残ります。`path` は今までどおり `--out` に新しいファイルを作ります。
+- どの応答にも `machine`(`x68k`)、`frame`、`state`(`paused` か `running`)、`running` が付きます。プログラムが終わったときは `paused` で `ended: true` です。失敗は `isError` で `{"error": {"code", "message"}}`。仕様のコードのほか、終わったプログラムには `ended` を使います。
+- 番地は整数か、`0x`・`$`・末尾 `h` の付いた 16 進文字列です。`arcl_key`・`arcl_joypad`・`arcl_mouse` の tap は `frames`(既定 1)ちょうど進めます。
+- キー名は大文字小文字を区別せず、小文字で返します。共通名は `a`〜`z` `0`〜`9` `f1`〜`f10` `return`(`enter`)`space` `escape`(`esc`)`backspace`(`bs`)`tab` `shift` `ctrl` `up` `down` `left` `right` `home` `insert`(`ins`)`delete`(`del`)`minus` `comma` `period` `slash` `semicolon` `colon` `at` `leftbracket` `rightbracket` `backslash`(`yen`)`caret` `underscore`。X68000 には `=` のキーがありません(`equal` は受け付けず、`arcl_type` は `=` を SHIFT と `-` で打ちます)。X68000 だけのキー: `kana` `romaji` `code` `capslock` `hiragana` `zenkaku` `xf1`〜`xf5` `undo` `help` `clr` `rollup`(`pagedown`)`rolldown`(`pageup`)`break` `copy` `symbol` `register` `opt1` `opt2` `lshift` `rshift` `lctrl` `rctrl` `kp0`〜`kp9` `kp_enter` `kp_plus` `kp_minus` `kp_multiply` `kp_divide` `kp_equals` `kp_comma` `kp_period`。ジョイパッドのボタンは `up` `down` `left` `right` `a` `b`(ポート 0 と 1)。
+- ブレークポイントは `exec`、`write`(メインメモリのバイトが変わったとき)、`read` と `access`(プロセッサ自身の読み書き)。`arcl_disasm` はまだありません。
+
 ### 複数の VM と LLM
 
 `xnr-hub` は、複数の VM をまとめて動かし、ブラウザのページと MCP から操作できるようにします。Windows 用です。

@@ -103,6 +103,17 @@ target/release/xnr shell --drive tests/guest/hello
 
 Run `xnr` alone to see all commands and arguments.
 
+### MCP (ARCL v0.6)
+
+`xnr mcp` speaks the ARCL common specification v0.6 ([arcl_common_spec.en.md](arcl_common_spec.en.md), chapter 12) on standard input and output; `arcl_status` says `"arcl_spec": "0.6"`.
+
+- Options: `--layers l0,l1,l2` (control is always on), `--allow-write` (for `arcl_write_mem` and `arcl_write_registers`), `--out FOLDER` (files that `path` names), `--state-dir FOLDER` (named states), `--call-seconds N`.
+- Named states: `arcl_save_state {"slot": "NAME"}` keeps `NAME.state` (letters, digits, `_`, `-`, up to 64) in `--state-dir`, or in `arcl-state` inside `--out` when no `--state-dir` is given. A later save of the same name overwrites it; the file stays after the server ends. `path` still saves a new file in `--out`.
+- Every reply has `machine` (`x68k`), `frame`, `state` (`paused`/`running`) and `running`; a program that is over is `paused` with `ended: true`. A failure is `isError` with `{"error": {"code", "message"}}`; besides the codes of the specification XNR uses `ended` for a program that is over.
+- Addresses are integers or hex with `0x`, `$` or an `h` suffix. A tap of `arcl_key`, `arcl_joypad` or `arcl_mouse` advances exactly `frames` (default 1).
+- Key names are case-insensitive and come back in lower case: `a`-`z`, `0`-`9`, `f1`-`f10`, `return` (`enter`), `space`, `escape` (`esc`), `backspace` (`bs`), `tab`, `shift`, `ctrl`, `up`, `down`, `left`, `right`, `home`, `insert` (`ins`), `delete` (`del`), `minus`, `comma`, `period`, `slash`, `semicolon`, `colon`, `at`, `leftbracket`, `rightbracket`, `backslash` (`yen`), `caret`, `underscore`. The X68000 has no `=` key (`equal` is refused; `arcl_type` types `=` as SHIFT and `-`). Keys of the X68000 only: `kana`, `romaji`, `code`, `capslock`, `hiragana`, `zenkaku`, `xf1`-`xf5`, `undo`, `help`, `clr`, `rollup` (`pagedown`), `rolldown` (`pageup`), `break`, `copy`, `symbol`, `register`, `opt1`, `opt2`, `lshift`, `rshift`, `lctrl`, `rctrl`, `kp0`-`kp9`, `kp_enter`, `kp_plus`, `kp_minus`, `kp_multiply`, `kp_divide`, `kp_equals`, `kp_comma`, `kp_period`. Joypad buttons: `up`, `down`, `left`, `right`, `a`, `b` at port 0 or 1.
+- Breakpoints are `exec`, `write` (a byte of main RAM changes), `read` and `access` (reads and writes of the processor itself). `arcl_disasm` is not there yet.
+
 ### Several VMs and LLMs
 
 `xnr-hub` runs several VMs together and lets you control them from a page in the browser and over MCP. It is for Windows.
