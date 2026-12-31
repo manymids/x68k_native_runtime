@@ -433,6 +433,13 @@ impl RamBus {
             Place::System => {
                 if let Some(system) = &mut self.system {
                     system.write(address, value);
+                    // HRL at $E8E007 bit 1 chooses the dot clock, and so the
+                    // length of a line.
+                    if address & 0xF == 0x7 {
+                        if let Some(crtc) = &mut self.crtc {
+                            crtc.set_hrl(value & 0x02 != 0);
+                        }
+                    }
                 }
             }
             Place::Opm => self.write_opm(address, value),

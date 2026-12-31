@@ -6,9 +6,17 @@
 
 use crate::gvram::{ClearArea, View};
 
-/// CPU cycles of a frame at 31.5 kHz and at 15.98 kHz.
+/// CPU cycles of a frame at 31.5 kHz and at 15.98 kHz, with the standard
+/// timing of the IPL ROM.
 pub const VSYNC_HIGH: i32 = 180_317;
 pub const VSYNC_NORM: i32 = 162_702;
+
+/// The three oscillators of the dot clock, in Hz: 15 kHz, 31 kHz and 24 kHz.
+const OSCILLATORS: [i64; 3] = [38_863_632, 69_551_900, 50_349_800];
+/// For each choice of HRL ($E8E007 bit 1), high frequency (R20 bit 4) and the
+/// horizontal resolution (R20 bits 1-0): the oscillator, and what divides it.
+const OSCILLATOR_OF: [usize; 16] = [0, 0, 0, 0, 1, 1, 1, 2, 0, 0, 0, 0, 1, 1, 1, 2];
+const DIVIDER_OF: [i64; 16] = [8, 4, 8, 8, 6, 3, 2, 2, 8, 4, 8, 8, 8, 4, 2, 2];
 
 /// Four lines of one plane of the text screen: what a raster copy moves.
 pub const RASTER_BYTES: usize = 4 * 128;
@@ -114,6 +122,9 @@ pub struct Crtc {
     asked: bool,
     /// Display periods that begin until the clear that goes on is done.
     clearing: u8,
+    /// HRL, the choice between two dot clocks at the system port ($E8E007
+    /// bit 1). The bus hands it over.
+    hrl: bool,
 }
 
 xnr_types::keep!(Crtc {
@@ -121,6 +132,7 @@ xnr_types::keep!(Crtc {
     going,
     asked,
     clearing,
+    hrl,
 });
 
 impl Default for Crtc {
@@ -138,7 +150,13 @@ impl Crtc {
             going: 0,
             asked: false,
             clearing: 0,
+            hrl: false,
         }
+    }
+
+    /// The system port chose a dot clock.
+    pub fn set_hrl(&mut self, hrl: bool) {
+        self.hrl = hrl;
     }
 
     fn register(&self, index: usize) -> u16 {
@@ -207,12 +225,28 @@ impl Crtc {
         }
     }
 
+    /// CPU cycles of a frame at 10 MHz, as XEiJ counts them: 8 dots a
+    /// character, R00 + 1 characters a line and R04 + 1 lines, at the dot
+    /// clock that HRL and R20 choose. Without a horizontal total the standard
+    /// frame of the frequency stands in.
     pub fn vertical_cycles(&self) -> i32 {
-        if self.register(MODE) & HIGH_FREQUENCY != 0 {
-            VSYNC_HIGH
-        } else {
-            VSYNC_NORM
+        let mode = usize::from(self.register(MODE) as u8);
+        let characters = i64::from(self.pair(0x00)) + 1;
+        if characters < 2 {
+            return if mode & usize::from(HIGH_FREQUENCY) != 0 {
+                VSYNC_HIGH
+            } else {
+                VSYNC_NORM
+            };
         }
+        let lines = match i64::from(self.pair(0x08) & 0x3FF) + 1 {
+            1 => 568,
+            lines => lines,
+        };
+        let choice = usize::from(self.hrl) << 3 | (mode >> 2 & 4) | (mode & 3);
+        let cycles = 8 * DIVIDER_OF[choice] * characters * lines * 10_000_000
+            / OSCILLATORS[OSCILLATOR_OF[choice]];
+        i32::try_from(cycles).unwrap_or(i32::MAX)
     }
 
     pub fn rows(&self) -> Rows {
@@ -392,6 +426,22 @@ mod tests {
         assert_eq!(Crtc::new().size(), (256, 240));
     }
 
+    /// The frame is as long as the timing registers and the dot clock make
+    /// it. The numbers are XEiJ's, measured with its clock in two games.
+    #[test]
+    fn the_frame_follows_the_timing_registers() {
+        assert_eq!(with(HIGH_768, 0x16).vertical_cycles(), VSYNC_HIGH);
+        // 256 dots at 31 kHz (SION II): 46 characters of 6 oscillator periods.
+        let sion = with([45, 4, 6, 38, 567, 5, 40, 552, 27], 0x10);
+        assert_eq!(sion.vertical_cycles(), VSYNC_HIGH);
+        // 512 dots with HRL (Cho Ren Sha 68K): XEiJ counts 182,930 to 182,931.
+        let mut ch68 = with([69, 6, 18, 50, 567, 5, 40, 552, 27], 0x11);
+        assert_eq!(ch68.vertical_cycles(), 137_198);
+        ch68.set_hrl(true);
+        assert_eq!(ch68.vertical_cycles(), 182_931);
+        assert_eq!(Crtc::new().vertical_cycles(), VSYNC_NORM);
+    }
+
     #[test]
     fn lines_are_counted_from_the_vertical_sync() {
         let mut crtc = with(HIGH_768, 0x16);
@@ -539,17 +589,30 @@ mod tests {
     fn a_clear_goes_from_one_display_period_to_the_next() {
         use xnr_types::GuestAddr;
         for (mode, periods) in [(0x0316, 1), (0x031A, 2)] {
-            for waited in [100, 11_700, 11_800, 90_000, 170_000] {
+            // The standard 768 by 512 timing: 41 of the 568 lines are before
+            // the display period, and the frame is as long as the registers say.
+            let raster = with(HIGH_768, mode).raster();
+            let first = raster.line_end(raster.top - 1) as u64;
+            let length = raster.line_end(raster.lines - 1) as u64;
+            assert_eq!(length, VSYNC_HIGH as u64);
+            for waited in [100, first - 100, first + 10, 90_000, 170_000] {
                 let mut bus = crate::RamBus::xvi();
+                for (index, value) in HIGH_768.iter().enumerate() {
+                    bus.write_word(GuestAddr(0x00E8_0000 + 2 * index as u32), *value)
+                        .unwrap();
+                }
                 for (at, value) in [(0x28, mode), (0x2A, 0x0F)] {
                     bus.write_word(GuestAddr(0x00E8_0000 + at), value).unwrap();
                 }
                 bus.write_word(GuestAddr(0x00C0_0000), 0x1234).unwrap();
-                bus.advance_mfp(waited);
+                bus.advance_mfp(i32::try_from(waited).unwrap());
                 bus.write_word(GuestAddr(0x00E8_0480), 2).unwrap();
-                // 17 of the 260 lines are before the display period.
-                let begins = if waited < 11_790 { 11_790 } else { 192_107 };
-                let ends = begins + periods * VSYNC_HIGH as u64;
+                let begins = if waited < first {
+                    first
+                } else {
+                    length + first
+                };
+                let ends = begins + periods * length;
                 while bus.elapsed() < ends + 200_000 {
                     let now = bus.elapsed();
                     let port = bus.read_word(GuestAddr(0x00E8_0480)).unwrap();
