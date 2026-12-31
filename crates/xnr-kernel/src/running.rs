@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use xnr_cpu::GuestRegs;
-use xnr_machine::{Picture, SoundEvent};
+use xnr_machine::{Access, Picture, SoundEvent, Watched};
 use xnr_types::GuestAddr;
 
 use crate::fonts::Size;
@@ -23,6 +23,16 @@ pub enum Stop {
     /// After the instruction that gives one of so many bytes from here another
     /// value. Main RAM only, whoever writes.
     Change(u32, u32),
+    /// After the instruction that reads (or writes, or either) one of so many
+    /// bytes from here, at any address. Only the CPU's own accesses are seen;
+    /// a 68000's reads of the words of its instruction and those it fetches
+    /// ahead are not counted.
+    Access {
+        from: u32,
+        length: u32,
+        reads: bool,
+        writes: bool,
+    },
 }
 
 /// Why a run stopped inside a frame.
@@ -34,6 +44,8 @@ pub struct Hit {
     pub pc: u32,
     /// The first byte that changed, what it was and what it is.
     pub change: Option<(u32, u8, u8)>,
+    /// The access that an [`Stop::Access`] saw.
+    pub access: Option<Access>,
 }
 
 pub struct Running<'a> {
@@ -114,6 +126,42 @@ impl<'a> Running<'a> {
         stops: &[Stop],
         control: &Control,
     ) -> Result<Option<Hit>, ScriptEnd> {
+        let places: Vec<Watched> = stops
+            .iter()
+            .enumerate()
+            .filter_map(|(id, stop)| match *stop {
+                Stop::Access {
+                    from,
+                    length,
+                    reads,
+                    writes,
+                } => Some(Watched {
+                    id,
+                    from,
+                    length,
+                    reads,
+                    writes,
+                }),
+                _ => None,
+            })
+            .collect();
+        let watching = !places.is_empty();
+        if watching {
+            self.machine.bus.watch(places);
+        }
+        let hit = self.until(stops, watching, control);
+        if watching {
+            self.machine.bus.watch(Vec::new());
+        }
+        hit
+    }
+
+    fn until(
+        &mut self,
+        stops: &[Stop],
+        watching: bool,
+        control: &Control,
+    ) -> Result<Option<Hit>, ScriptEnd> {
         let frame = self.frames();
         let mut looks = Looks::default();
         let before: Vec<Vec<u8>> = stops
@@ -124,6 +172,23 @@ impl<'a> Running<'a> {
             let pc = self.pc();
             self.turn(&mut looks, control)?;
             let now = self.pc();
+            if watching {
+                let accesses = self.machine.bus.take_accesses();
+                let fetch = |access: &Access| {
+                    let near = |from: u32, bytes: u32| {
+                        access.address.wrapping_sub(from) & 0x00FF_FFFF < bytes
+                    };
+                    !access.is_write && access.size == 2 && (near(pc, 14) || near(now, 4))
+                };
+                if let Some(access) = accesses.into_iter().find(|access| !fetch(access)) {
+                    return Ok(Some(Hit {
+                        stop: access.id,
+                        pc,
+                        change: None,
+                        access: Some(access),
+                    }));
+                }
+            }
             for (index, stop) in stops.iter().enumerate() {
                 match stop {
                     Stop::At(at) if *at == now => {
@@ -131,9 +196,10 @@ impl<'a> Running<'a> {
                             stop: index,
                             pc: now,
                             change: None,
+                            access: None,
                         }));
                     }
-                    Stop::At(_) => {}
+                    Stop::At(_) | Stop::Access { .. } => {}
                     Stop::Change(from, _) => {
                         let after = self.watched(stop);
                         if *before[index] == *after {
@@ -147,6 +213,7 @@ impl<'a> Running<'a> {
                                 stop: index,
                                 pc,
                                 change: Some(change),
+                                access: None,
                             }));
                         }
                     }

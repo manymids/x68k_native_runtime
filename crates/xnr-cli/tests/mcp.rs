@@ -339,8 +339,8 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
         ),
         (
             "arcl_breakpoint",
-            json!({"action": "add", "type": "read", "address": 0}),
-            "unsupported",
+            json!({"action": "add", "type": "read", "address": "0xffffff", "length": 2}),
+            "bad_argument",
         ),
     ] {
         assert_eq!(plain.failure(tool, arguments)["code"], code);
@@ -1220,4 +1220,77 @@ fn the_status_says_what_a_hub_needs() {
         (&pad["button"], &pad["frames_used"], &pad["frame"]),
         (&json!("a"), &json!(2), &json!(6))
     );
+}
+
+#[test]
+fn a_run_stops_where_memory_is_read_or_touched() {
+    let place = Place::new("reads");
+    // A counter that one instruction reads and writes, and another only reads.
+    let code = Code::default()
+        .at("loop")
+        .to(0x41FA, "count") // LEA count(PC),A0
+        .at("adds")
+        .put(&[0x5290]) // ADDQ.L #1,(A0)
+        .at("reads")
+        .put(&[0x2210]) // MOVE.L (A0),D1
+        .to(0x6000, "loop")
+        .at("count")
+        .put(&[0, 0]);
+    fs::write(place.0.join("a/COUNT.X"), code.file()).unwrap();
+    let at = |name: &str| {
+        format!(
+            "0x{}",
+            code.address(name).to_lowercase().trim_start_matches('0')
+        )
+    };
+    let mut client = place.client(&[], "COUNT.X");
+    client.run(2);
+    let until = json!({"frames": 5, "until_break": true});
+    let add = |kind: &str, place: &str, length: u64| json!({"action": "add", "type": kind, "address": place, "length": length});
+
+    let read = client.tool("arcl_breakpoint", add("read", &at("count"), 4));
+    assert_eq!(read["type"], "read");
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["stop_reason"], "breakpoint");
+    let hit = &said["break"];
+    assert_eq!(
+        (
+            &hit["type"],
+            &hit["pc"],
+            &hit["address"],
+            &hit["size"],
+            &hit["is_write"]
+        ),
+        (
+            &json!("read"),
+            &json!(at("adds")),
+            &json!(at("count")),
+            &json!(4),
+            &json!(false)
+        )
+    );
+    assert!(hit["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("read of 0x"));
+    // The next read is that of the other instruction.
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["break"]["pc"], at("reads"));
+    // Without until_break nothing stops.
+    let said = client.tool("arcl_run", json!({"frames": 3}));
+    assert_eq!(said["frames_used"], 3);
+    client.tool("arcl_breakpoint", json!({"action": "clear"}));
+
+    // An access is a read or a write; a write of a byte in the middle counts.
+    client.tool("arcl_breakpoint", add("access", &at("count"), 4));
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["break"]["type"], "access");
+    client.tool("arcl_breakpoint", json!({"action": "clear"}));
+
+    // The fetch of the instructions themselves is no read.
+    client.tool("arcl_breakpoint", add("read", &at("loop"), 10));
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["stop_reason"], "frames");
+    let list = client.tool("arcl_breakpoint", json!({"action": "list"}));
+    assert_eq!(list["breakpoints"][0]["type"], "read");
 }

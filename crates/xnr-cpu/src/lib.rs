@@ -577,52 +577,74 @@ impl AddressBus for CoreBus<'_> {
 
     fn try_read_byte(&mut self, address: u32) -> Result<u8, BusFault> {
         self.0.wait_for(GuestAddr(address), 1);
-        self.0
+        let value = self
+            .0
             .read_byte(GuestAddr(address))
-            .map_err(|err| noted(self.0, err))
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 1, u32::from(value), false);
+        Ok(value)
     }
 
     fn try_read_word(&mut self, address: u32) -> Result<u16, BusFault> {
         self.0.wait_for(GuestAddr(address), 1);
-        self.0
+        let value = self
+            .0
             .read_word(GuestAddr(address))
-            .map_err(|err| noted(self.0, err))
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 2, u32::from(value), false);
+        Ok(value)
     }
 
     fn try_read_long(&mut self, address: u32) -> Result<u32, BusFault> {
         self.0.wait_for(GuestAddr(address), 2);
-        self.0
+        let value = self
+            .0
             .read_long(GuestAddr(address))
-            .map_err(|err| noted(self.0, err))
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 4, value, false);
+        Ok(value)
     }
 
     fn try_write_byte(&mut self, address: u32, value: u8) -> Result<(), BusFault> {
         self.0.wait_for(GuestAddr(address), 1);
         self.0
             .write_byte(GuestAddr(address), value)
-            .map_err(|err| noted(self.0, err))
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 1, u32::from(value), true);
+        Ok(())
     }
 
     fn try_write_word(&mut self, address: u32, value: u16) -> Result<(), BusFault> {
         self.0.wait_for(GuestAddr(address), 1);
         self.0
             .write_word(GuestAddr(address), value)
-            .map_err(|err| noted(self.0, err))
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 2, u32::from(value), true);
+        Ok(())
     }
 
     fn try_write_long(&mut self, address: u32, value: u32) -> Result<(), BusFault> {
         self.0.wait_for(GuestAddr(address), 2);
         self.0
             .write_long(GuestAddr(address), value)
+            .map_err(|err| noted(self.0, err))?;
+        self.0.note_access(address, 4, value, true);
+        Ok(())
+    }
+
+    // The fetch of an instruction is no access that a debugger looks for.
+    fn try_read_immediate_word(&mut self, address: u32) -> Result<u16, BusFault> {
+        self.0.wait_for(GuestAddr(address), 1);
+        self.0
+            .read_word(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
-    fn try_read_immediate_word(&mut self, address: u32) -> Result<u16, BusFault> {
-        self.try_read_word(address)
-    }
-
     fn try_read_immediate_long(&mut self, address: u32) -> Result<u32, BusFault> {
-        self.try_read_long(address)
+        self.0.wait_for(GuestAddr(address), 2);
+        self.0
+            .read_long(GuestAddr(address))
+            .map_err(|err| noted(self.0, err))
     }
 }
 

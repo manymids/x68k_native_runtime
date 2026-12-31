@@ -694,8 +694,28 @@ impl<'a> Machine<'a> {
     fn hit(&mut self, hit: &Hit) -> Value {
         let (id, kind, stop) = self.stops[hit.stop].clone();
         let pc = hit.pc;
-        let (kind, address, size, value, is_write, description) = match (&stop, hit.change) {
-            (Stop::Change(..), Some((at, was, is))) => (
+        let (kind, address, size, value, is_write, description) = match (&stop, hit.change, hit.access) {
+            (Stop::Access { .. }, _, Some(access)) => {
+                let (at, size, value) = (access.address, access.size, access.value);
+                let digits = usize::from(size) * 2;
+                let bytes = if size == 1 { "byte" } else { "bytes" };
+                let (what, to) = if access.is_write {
+                    ("write", "to")
+                } else {
+                    ("read", "from")
+                };
+                (
+                    kind,
+                    at,
+                    u32::from(size),
+                    Some(value),
+                    access.is_write,
+                    format!(
+                        "{what} of 0x{value:0digits$x} ({size} {bytes}) {to} 0x{at:06x} by the instruction at 0x{pc:06x}"
+                    ),
+                )
+            }
+            (Stop::Change(..), Some((at, was, is)), _) => (
                 "write",
                 at,
                 1,
@@ -1431,11 +1451,22 @@ impl<'a> Machine<'a> {
                         }
                         ("exec", Stop::At(at))
                     }
-                    other => {
-                        return Err(fail(
-                            "unsupported",
-                            format!("XNR has no {other} breakpoints yet; exec and write are there"),
-                        ))
+                    _ => {
+                        let length = length.unwrap_or(1) as u32;
+                        if at + length > 0x100_0000 {
+                            return Err("the place goes past 0xffffff".into());
+                        }
+                        let (name, reads, writes) = match kind {
+                            "read" => ("read", true, false),
+                            _ => ("access", true, true),
+                        };
+                        let stop = Stop::Access {
+                            from: at,
+                            length,
+                            reads,
+                            writes,
+                        };
+                        (name, stop)
                     }
                 };
                 self.last_stop += 1;
@@ -1461,7 +1492,10 @@ impl<'a> Machine<'a> {
                 let stops = self.stops.iter().map(|(id, kind, stop)| {
                     let (at, length) = match stop {
                         Stop::At(at) => (*at, 1),
-                        Stop::Change(at, length) => (*at, *length),
+                        Stop::Change(at, length)
+                        | Stop::Access {
+                            from: at, length, ..
+                        } => (*at, *length),
                     };
                     json!({"id": id, "type": kind, "address": hex(at), "length": length})
                 });
