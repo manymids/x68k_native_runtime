@@ -86,6 +86,25 @@ namespace XnrWindow
             }
             File.Delete(clockFile);
             Expect(10, Clock.Kept(clockFile), "default clock when missing");
+
+            Expect("68ec030+fpu", Program.Read(new[] { "--cpu", "68EC030+FPU" }).Cpu, "the processor");
+            Expect(null, Program.Read(new[] { "--cpu", "68020" }), "no processor");
+            Expect("sylvia,olivia", Program.Read(new[] { "--ext", "olivia, sylvia" }).Ext, "the engines");
+            Expect(null, Program.Read(new[] { "--ext", "venus" }), "no engine");
+            Expect("--drive x", string.Join(" ", Processor.With("68000", "", new[] { "--drive", "x" })), "nothing is chosen");
+            Expect("--cpu 68030 --ext olivia --drive x", string.Join(" ", Processor.With("68030", "olivia", new[] { "--drive", "x" })), "what is chosen");
+            Expect("--cpu 68040 --ext sylvia --drive x", string.Join(" ", Processor.With("68030", "olivia", new[] { "--cpu", "68040", "--ext", "sylvia", "--drive", "x" })), "what a game asks for");
+            Expect("sylvia,olivia", Processor.Switch("olivia", "sylvia", true), "one engine on");
+            Expect("olivia,mercury", Processor.Switch("olivia", "mercury", true), "the Mercury Unit on");
+            Expect("sylvia", Processor.Switch("sylvia,olivia", "olivia", false), "one engine off");
+            string cpuFile = Path.GetTempFileName();
+            File.WriteAllText(cpuFile, "68030");
+            Expect("68030", Processor.Kept(cpuFile), "kept processor");
+            File.WriteAllText(cpuFile, "sylvia");
+            Expect("sylvia", Processor.KeptEngines(cpuFile), "kept engines");
+            File.Delete(cpuFile);
+            Expect("68000", Processor.Kept(cpuFile), "default processor when missing");
+            Expect("", Processor.KeptEngines(cpuFile), "no engines when missing");
         }
 
         static string Keys(bool stick, params int[] scans)

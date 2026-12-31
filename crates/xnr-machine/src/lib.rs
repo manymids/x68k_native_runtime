@@ -15,6 +15,7 @@ mod gvram;
 mod instrument;
 mod ioc;
 mod joystick;
+mod mercury;
 mod mfp;
 mod midi;
 mod olivia;
@@ -73,6 +74,8 @@ pub struct Hardware {
     pub sylvia: bool,
     /// Olivia at `$EB5000`.
     pub olivia: bool,
+    /// The Mercury Unit at `$ECC000`.
+    pub mercury: bool,
 }
 
 impl From<CpuModel> for Hardware {
@@ -211,6 +214,10 @@ pub struct RamBus {
     sylvia: Option<sylvia::Sylvia>,
     /// Olivia, its 3D engine, at `$EB5000`.
     olivia: Option<olivia::Olivia>,
+    /// The Mercury Unit, at `$ECC000`.
+    mercury: Option<mercury::Mercury>,
+    /// Its PCM waits for a word, while the DMA controller has its turn.
+    mercury_asks: bool,
     /// The last whole frame with what Olivia and Sylvia drew over it.
     finished: Option<Picture>,
     /// The processor that drives this bus. The bus itself keeps 24 address
@@ -264,6 +271,8 @@ impl RamBus {
             clock_rem: 0,
             sylvia: None,
             olivia: None,
+            mercury: None,
+            mercury_asks: false,
             finished: None,
             cpu_model: CpuModel::Mc68000,
         }
@@ -490,6 +499,16 @@ impl RamBus {
         if hardware.olivia {
             self.map_olivia();
         }
+        if hardware.mercury {
+            self.map_mercury();
+        }
+    }
+
+    /// Map the Mercury Unit at `$ECC000`. A second call keeps the registers.
+    pub fn map_mercury(&mut self) {
+        let now = self.elapsed;
+        self.mercury
+            .get_or_insert_with(|| mercury::Mercury::new(now));
     }
 
     /// The processor of this machine. It does not change the clock.
@@ -554,7 +573,9 @@ impl RamBus {
         let adpcm = self.adpcm.iter().flat_map(sound::Adpcm::changes);
         let told = self.midi.iter().flat_map(|midi| midi.instrument.told());
         let told = told.map(SoundChange::Midi);
-        let changes: Vec<_> = opm.chain(adpcm).chain(told).collect();
+        let opn = self.mercury.iter().flat_map(mercury::Mercury::changes);
+        let opn = opn.map(|register| SoundChange::Opn(register.at, register.value));
+        let changes: Vec<_> = opm.chain(adpcm).chain(opn).chain(told).collect();
         for change in changes {
             self.hear(change);
         }
@@ -801,7 +822,8 @@ keep!(RamBus {
     ram, tvram, sram, reset_overlay,
     rtc, keys_down, joysticks, dmac, fdc, elapsed, frames, mfp, scc,
     crtc, gvram, opm, adpcm,
-    midi, area, system, ppi, ioc, video, sprite, sylvia, olivia,
+    midi, area, system, ppi, ioc, video, sprite, sylvia, olivia, mercury,
+    mercury_asks,
     has_printer_port, has_sasi, has_scsi, has_rom_gap, adpcm_asks, dma_works, pace,
     first_fault, deliver_interrupts, clock_mhz, clock_rem,
 } but {

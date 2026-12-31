@@ -16,6 +16,7 @@ The menus of the apps and the other documents are in Japanese.
 - Save states, 1 to 12 MB of memory, a clock of 10 to 100 MHz
 - The processor of an X68000 (68000) or of an X68030 (68EC030, 68EC030 with an FPU, 68030, and a 68040)
 - The Sylvia sprite engine and the Olivia 3D engine of the X68030 Serenity extension
+- The Mercury Unit (PCM and YMF288; `--ext mercury`, not fitted at first)
 - Control from an LLM (MCP) or from scripts
 
 ## Getting started
@@ -53,6 +54,8 @@ MYGAME.X
 ```
 
 To run software as on an X68030, add `--cpu 68030` (or `68ec030`, `68ec030+fpu`, `68040`) to `game.txt`, each word on its own line. `--ext sylvia,olivia` adds the Sylvia and Olivia engines. The same lines work in the Android and Linux apps.
+
+In the Windows app the processor, Sylvia/Olivia and the Mercury Unit can also be chosen in the 「CPU」 and 「拡張」 (Extensions) menus (68000 and no extension at first). What `game.txt` says wins.
 
 Your software appears in the 「ファイル」 (File) menu. The original files are never changed: the software runs on a copy in `saves`, and what it saves stays there.
 

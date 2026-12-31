@@ -17,6 +17,8 @@ namespace XnrWindow
         /// <summary>In MB, or 0 for what was chosen before.</summary>
         public int Memory;
         public int Clock;
+        /// <summary>The processor and the engines, or null for what was chosen before.</summary>
+        public string Cpu, Ext;
         /// <summary>The name of an instrument, "none", or null for what was chosen before.</summary>
         public string Midi;
         public List<string> Run;
@@ -249,7 +251,46 @@ namespace XnrWindow
             clockMenu.DropDownItems.Add(new ToolStripSeparator());
             clockMenu.DropDownItems.Add(new ToolStripMenuItem("次に始めるときから変わります") { Enabled = false });
 
-            menu.Items.AddRange(new ToolStripItem[] { file, playing, hands, view, sound, midi, memory, clockMenu });
+            string keptCpu = Path.Combine(home, "cpu.txt");
+            options.Cpu = options.Cpu ?? Processor.Kept(keptCpu);
+            var cpuMenu = new ToolStripMenuItem("CPU(&P)");
+            foreach (string model in Processor.Models)
+            {
+                string chosen = model;
+                var item = new ToolStripMenuItem(model.ToUpperInvariant().Replace("+", " + ")) { Checked = model == options.Cpu };
+                item.Click += (sender, e) =>
+                {
+                    options.Cpu = chosen;
+                    foreach (ToolStripMenuItem one in cpuMenu.DropDownItems.OfType<ToolStripMenuItem>())
+                    {
+                        one.Checked = one == item;
+                    }
+                    Keep(keptCpu, chosen);
+                };
+                cpuMenu.DropDownItems.Add(item);
+            }
+            cpuMenu.DropDownItems.Add(new ToolStripSeparator());
+            cpuMenu.DropDownItems.Add(new ToolStripMenuItem("次に始めるときから変わります") { Enabled = false });
+
+            string keptExt = Path.Combine(home, "ext.txt");
+            options.Ext = options.Ext ?? Processor.KeptEngines(keptExt);
+            var extMenu = new ToolStripMenuItem("拡張(&E)");
+            foreach (string engine in Processor.Engines)
+            {
+                string chosen = engine;
+                string text = engine == "sylvia" ? "Sylvia（スプライト）" : engine == "olivia" ? "Olivia（3D）" : "まーきゅりーゆにっと（PCM・FM）";
+                var item = new ToolStripMenuItem(text) { CheckOnClick = true, Checked = options.Ext.Split(',').Contains(engine) };
+                item.CheckedChanged += (sender, e) =>
+                {
+                    options.Ext = Processor.Switch(options.Ext, chosen, item.Checked);
+                    Keep(keptExt, options.Ext);
+                };
+                extMenu.DropDownItems.Add(item);
+            }
+            extMenu.DropDownItems.Add(new ToolStripSeparator());
+            extMenu.DropDownItems.Add(new ToolStripMenuItem("次に始めるときから変わります") { Enabled = false });
+
+            menu.Items.AddRange(new ToolStripItem[] { file, playing, hands, view, sound, midi, memory, clockMenu, cpuMenu, extMenu });
             menu.MenuActivate += (sender, e) =>
             {
                 inMenu = true;
@@ -457,7 +498,7 @@ namespace XnrWindow
             stick.Checked = asked.Stick;
             mouse.Checked = !asked.Stick;
             pause.Checked = false;
-            List<string> arguments = Clock.With(options.Clock, Memory.With(options.Memory, asked.Arguments)).ToList();
+            List<string> arguments = Processor.With(options.Cpu, options.Ext, Clock.With(options.Clock, Memory.With(options.Memory, asked.Arguments))).ToList();
             Log(asked.Title + " begins: " + string.Join(" | ", arguments));
             var next = new Run(this);
             try

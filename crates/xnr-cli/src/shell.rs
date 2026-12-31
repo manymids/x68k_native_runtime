@@ -201,8 +201,8 @@ pub fn cpu_model(text: &str) -> Result<CpuModel, String> {
     })
 }
 
-/// What `--ext` has: engines of X68030 Serenity, `sylvia` and `olivia`, apart
-/// by commas.
+/// What `--ext` has: the engines of X68030 Serenity, `sylvia` and `olivia`, and
+/// the Mercury Unit, `mercury`, apart by commas.
 pub fn extensions(text: &str, hardware: &mut Hardware) -> Result<(), String> {
     for name in text
         .split(',')
@@ -212,7 +212,12 @@ pub fn extensions(text: &str, hardware: &mut Hardware) -> Result<(), String> {
         match name.to_ascii_lowercase().as_str() {
             "sylvia" => hardware.sylvia = true,
             "olivia" => hardware.olivia = true,
-            _ => return Err(format!("--ext takes sylvia and olivia, not {name}")),
+            "mercury" => hardware.mercury = true,
+            _ => {
+                return Err(format!(
+                    "--ext takes sylvia, olivia and mercury, not {name}"
+                ))
+            }
         }
     }
     Ok(())

@@ -7,8 +7,8 @@
 use crate::crtc::RasterCopy;
 use crate::sound::SoundChange;
 use crate::{
-    dmac, gvram, mfp, scsi, BusError, RamBus, CGROM_BASE, CGROM_LEN, IPL_BASE, IPL_VECTOR_OFF,
-    SRAM_BASE, SRAM_LEN, TVRAM_BASE, TVRAM_LEN, TVRAM_PLANE,
+    dmac, gvram, mercury, mfp, scsi, BusError, RamBus, CGROM_BASE, CGROM_LEN, IPL_BASE,
+    IPL_VECTOR_OFF, SRAM_BASE, SRAM_LEN, TVRAM_BASE, TVRAM_LEN, TVRAM_PLANE,
 };
 use xnr_types::GuestAddr;
 
@@ -64,6 +64,7 @@ enum Place {
     Midi,
     Sylvia,
     Olivia,
+    Mercury,
     Sprite,
     Sram,
     Cgrom,
@@ -139,6 +140,7 @@ impl RamBus {
             0x00EB_5000..=0x00EB_5FFF if self.olivia.is_some() => (Place::Olivia, true),
             0x00EB_7000..=0x00EB_7FFF if self.sylvia.is_some() => (Place::Sylvia, true),
             0x00EB_0000..=0x00EB_FFFF => (Place::Sprite, self.sprite.is_some()),
+            mercury::BASE..=mercury::LAST => (Place::Mercury, self.mercury.is_some()),
             SRAM_BASE..=SRAM_LAST => (Place::Sram, self.sram.is_some()),
             CGROM_BASE..=CGROM_LAST => (Place::Cgrom, self.cgrom.is_some()),
             0x00FC_0000..=0x00FD_FFFF => (Place::RomGap, self.has_rom_gap),
@@ -275,7 +277,21 @@ impl RamBus {
             Place::Sprite => *self.sprite.as_ref()?.get(sprite_cell(address)?)?,
             Place::Sylvia => self.sylvia.as_ref()?.read(address - 0x00EB_7000),
             Place::Olivia => self.olivia.as_ref()?.read(address - 0x00EB_5000),
-            Place::Dmac => self.dmac.as_ref()?.read(address),
+            Place::Mercury => {
+                self.settle();
+                self.mercury.as_mut()?.read(address)
+            }
+            Place::Dmac => {
+                let value = self.dmac.as_ref()?.read(address);
+                // The sampling clock of the Mercury Unit is on the PCL line of
+                // channel 2, which shows in bit 0 of its status.
+                let pcl = address & 0xFF == 0x80
+                    && self
+                        .mercury
+                        .as_ref()
+                        .is_some_and(|unit| unit.clock_line(self.elapsed));
+                value | u8::from(pcl)
+            }
             Place::Mfp => {
                 self.settle();
                 self.read_mfp(address)?
@@ -381,6 +397,17 @@ impl RamBus {
                         now_us,
                     };
                     olivia.write(address - 0x00EB_5000, value, &mut memory);
+                }
+            }
+            Place::Mercury => {
+                self.settle();
+                let now = self.elapsed;
+                let register = self
+                    .mercury
+                    .as_mut()
+                    .and_then(|mercury| mercury.write(address, value, now));
+                if let Some(register) = register {
+                    self.hear(SoundChange::Opn(register.at, register.value));
                 }
             }
             Place::Dmac => {
@@ -600,6 +627,7 @@ impl dmac::DmaPort for RamBus {
     fn requests(&self, channel: usize) -> bool {
         match channel {
             0 => self.fdc.as_ref().is_some_and(|fdc| fdc.wants_data()),
+            2 => self.mercury_asks,
             3 => self.adpcm_asks,
             // There is no hard disk, and nothing in the slots.
             _ => false,
