@@ -106,6 +106,27 @@ pub fn number(name: &str) -> Option<u8> {
         .map(|(_, number)| *number)
 }
 
+/// Other names of keys, and the name that ARCL v0.6 gives each (12.6).
+const ALIASES: [(&str, &str); 8] = [
+    ("enter", "return"),
+    ("esc", "escape"),
+    ("bs", "backspace"),
+    ("ins", "insert"),
+    ("del", "delete"),
+    ("yen", "backslash"),
+    ("pagedown", "rollup"),
+    ("pageup", "rolldown"),
+];
+
+/// The name of a key as ARCL v0.6 writes it, whatever its case, and its
+/// number: `Enter` is `return`.
+pub fn canonical(name: &str) -> Option<(String, u8)> {
+    let lower = name.to_ascii_lowercase();
+    let known = ALIASES.iter().find(|(alias, _)| *alias == lower);
+    let lower = known.map_or(lower, |(_, canonical)| (*canonical).to_string());
+    number(&lower).map(|number| (lower, number))
+}
+
 /// The key for a character, and whether SHIFT is down with it.
 pub fn typed(char: char) -> Option<(u8, bool)> {
     match char {
@@ -178,6 +199,26 @@ mod tests {
         for name in ["f0", "f11", "f01", "f+1", "A", "", "!", "f12"] {
             assert_eq!(number(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn names_are_read_in_any_case_and_given_back_as_arcl_has_them() {
+        for (name, want, code) in [
+            ("A", "a", 0x1E),
+            ("Return", "return", 0x1D),
+            ("ENTER", "return", 0x1D),
+            ("Esc", "escape", 0x01),
+            ("bs", "backspace", 0x0F),
+            ("Del", "delete", 0x37),
+            ("INS", "insert", 0x5E),
+            ("F10", "f10", 0x6C),
+            ("XF1", "xf1", 0x55),
+            ("Yen", "backslash", 0x0E),
+        ] {
+            assert_eq!(canonical(name), Some((want.to_string(), code)), "{name}");
+        }
+        assert_eq!(canonical("nokey"), None);
+        assert_eq!(canonical(""), None);
     }
 
     #[test]
