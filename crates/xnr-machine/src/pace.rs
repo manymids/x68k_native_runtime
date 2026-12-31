@@ -19,6 +19,10 @@ const ACCEPT_CLOCKS: i32 = 44;
 const FLOPPY: usize = 0;
 const MERCURY: usize = 2;
 const ADPCM: usize = 3;
+/// While the DMA controller moves a byte to the ADPCM, a 68000 can not use the
+/// bus: 12.1 cycles a byte, in 1/40 of a cycle. That is what a loop in RAM
+/// loses in XEiJ 0.26.10.08 at 10 MHz while IOCS `_ADPCMOUT` plays.
+const ADPCM_STEAL40: u32 = 484;
 const CHANNELS: usize = 4;
 
 /// Where the beam is, and who comes next. All in cycles of 10 MHz.
@@ -260,7 +264,9 @@ impl RamBus {
         let bytes = self.adpcm.as_mut().map_or(0, |adpcm| adpcm.pass(cycles));
         for _ in 0..bytes {
             self.adpcm_asks = true;
-            self.turn_dma(ADPCM);
+            if self.turn_dma(ADPCM) {
+                self.steal_for_dma(ADPCM_STEAL40);
+            }
             self.adpcm_asks = false;
         }
     }
@@ -289,10 +295,13 @@ impl RamBus {
         screen.pass_line(line, &devices);
     }
 
-    fn turn_dma(&mut self, channel: usize) {
+    /// Whether the channel moved anything.
+    fn turn_dma(&mut self, channel: usize) -> bool {
+        let mut moved = false;
         self.with_dmac(|dmac, bus| {
-            dmac.turn(channel, bus);
+            moved = dmac.turn(channel, bus);
         });
+        moved
     }
 
     /// The controller leaves the bus while it works on it. The end of channel 0

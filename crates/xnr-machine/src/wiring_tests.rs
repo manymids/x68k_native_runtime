@@ -493,6 +493,7 @@ fn samples_come_by_dma_as_the_chip_asks() {
     write(&mut bus, 0x00E9_2001, 2);
     assert_eq!(read(&mut bus, 0x00E9_2001), 0x40);
     assert_eq!(changes(&mut bus), [SoundChange::Playing(true)]);
+    assert_eq!(bus.take_waits(), 0);
     // Two samples of 640 cycles in a byte.
     bus.advance_mfp(50 * 1_280);
     let half = changes(&mut bus);
@@ -501,6 +502,8 @@ fn samples_come_by_dma_as_the_chip_asks() {
     let rest = changes(&mut bus);
     let all: Vec<_> = (0..100).map(SoundChange::Samples).collect();
     assert_eq!([half, rest].concat(), all);
+    // The 68000 waited 12.1 cycles for each byte that the DMA controller moved.
+    assert_eq!(bus.take_waits(), 1_210);
     assert_eq!(read(&mut bus, 0x00E8_40C0) & 0x90, 0x80);
     write(&mut bus, 0x00E9_2001, 1);
     assert_eq!(changes(&mut bus), [SoundChange::Playing(false)]);

@@ -549,6 +549,14 @@ impl RamBus {
         }
     }
 
+    /// The DMA controller took the bus from the CPU for so long, in 1/40 of a
+    /// cycle. A 68000 waits for it, as for its own accesses.
+    pub(crate) fn steal_for_dma(&mut self, wait40: u32) {
+        if self.bus_waits && self.cpu_model == CpuModel::Mc68000 {
+            self.owed_wait40 += wait40;
+        }
+    }
+
     /// The whole cycles of the waits since the last call. The rest of a
     /// cycle stays owed.
     pub fn take_waits(&mut self) -> i32 {
