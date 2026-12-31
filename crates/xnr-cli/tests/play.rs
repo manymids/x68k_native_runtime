@@ -285,3 +285,165 @@ fn a_program_that_is_not_there_is_an_error() {
     assert_eq!(run.stdout[..4], *b"XNRE");
     assert!(String::from_utf8_lossy(&run.stdout).ends_with("no such file (-2)"));
 }
+
+/// `extb.l`, which the 68000 does not have, gives the exit code.
+fn extb_x() -> Vec<u8> {
+    // moveq #0,d0 ; move.b #$85,d0 ; extb.l d0 ; neg.l d0 ; move.w d0,-(sp) ; _EXIT2
+    guest::Code::default()
+        .put(&[0x7000, 0x103C, 0x0085, 0x49C0, 0x4480, 0x3F00, 0xFF4C])
+        .file()
+}
+
+#[test]
+fn a_program_for_the_68030_runs_on_one() {
+    for cpu in ["68030", "68040", "68ec030"] {
+        let mut player = Player::with(
+            &extb_x(),
+            &format!("extb-{cpu}"),
+            &["--fast", "--cpu", cpu],
+            &[],
+        );
+        let (_, end, code) = player.end();
+        assert!(
+            end.starts_with("the program ended with exit code 123"),
+            "{cpu}: {end}"
+        );
+        assert_eq!(code, Some(0), "{cpu}");
+    }
+    let mut player = Player::with(&extb_x(), "extb-68000", &["--fast"], &[]);
+    let (_, end, _) = player.end();
+    assert!(
+        !end.starts_with("the program ended with exit code 123"),
+        "{end}"
+    );
+}
+
+#[test]
+fn a_sprite_of_sylvia_is_on_the_picture() {
+    let program = guest::Code::default()
+        // _SUPER ; lea $EB7000,a0 ; move.b #0,2(a0)
+        .put(&[0x42A7, 0xFF20, 0x41F9, 0x00EB, 0x7000, 0x117C, 0, 2])
+        // lea (red,pc),a1 ; move.l a1,d0 ; lsl.l #8,d0 ; move.l d0,$18(a0): the
+        // address is the three bytes from $18 on.
+        .to(0x43FA, "red")
+        .put(&[0x2009, 0xE188, 0x2140, 0x0018])
+        // 2 by 2 dots at 10, 20, shown and not seen through
+        .put(&[
+            0x317C, 2, 0x1C, 0x317C, 2, 0x1E, 0x317C, 10, 4, 0x317C, 20, 6,
+        ])
+        .put(&[0x117C, 4, 0x12, 0x117C, 0xFF, 0x14])
+        // CREATE, UPDATE, DRAW and PRESENT, then round for ever
+        .put(&[0x117C, 0x4D, 0, 0x60FE])
+        .at("red")
+        .put(&[0xF800; 4])
+        .file();
+    for (name, options, there) in [
+        (
+            "sylvia-68030",
+            &["--cpu", "68030", "--ext", "sylvia"][..],
+            true,
+        ),
+        ("sylvia-68000", &["--ext", "sylvia"][..], true),
+        ("sylvia-none", &["--cpu", "68030"][..], false),
+    ] {
+        let mut player = Player::with(&program, name, options, &[]);
+        let mut seen = None;
+        for _ in 0..30 {
+            let (kind, sides, _, body) = player.message();
+            if kind == b"XNRP" {
+                let width = usize::from(sides[0]);
+                let at = (20 * width + 10) * 2;
+                seen = Some(u16::from_le_bytes([body[at], body[at + 1]]));
+                if seen == Some(0xF800) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(seen == Some(0xF800), there, "{name}: {seen:x?}");
+    }
+}
+
+/// The first picture of `xnr play`, in 30 messages, whose dot at `at` is
+/// `wanted`, or else the last one: its width and its dots.
+fn picture_with(player: &mut Player, (x, y): (usize, usize), wanted: u16) -> (usize, Vec<u16>) {
+    let mut last = (0, Vec::new());
+    for _ in 0..30 {
+        let (kind, sides, _, body) = player.message();
+        if kind == b"XNRP" {
+            let dots: Vec<u16> = body
+                .chunks(2)
+                .map(|two| u16::from_le_bytes([two[0], two[1]]))
+                .collect();
+            let width = usize::from(sides[0]);
+            let found = dots[y * width + x] == wanted;
+            last = (width, dots);
+            if found {
+                break;
+            }
+        }
+    }
+    last
+}
+
+#[test]
+fn a_model_of_olivia_is_on_the_picture() {
+    // move.b #command,(a0)
+    let command = |number: u16| [0x10BC, number];
+    let program = guest::Code::default()
+        // _SUPER ; lea $EB5000,a0
+        .put(&[0x42A7, 0xFF20, 0x41F9, 0x00EB, 0x5000])
+        // MODEL_UPLOAD of model 5: lea (model,pc),a1 ; move.l a1,4(a0) ;
+        // move.w #5,$A(a0)
+        .to(0x43FA, "model")
+        .put(&[0x2149, 0x0004, 0x317C, 5, 0x000A])
+        .put(&command(0x01))
+        // SET_PROJECTION: centre (32, 32), 32 dots of focal length, near 1.0
+        .put(&[
+            0x317C, 32, 0x0022, 0x317C, 32, 0x0024, 0x317C, 0x2000, 0x0026,
+        ])
+        .put(&[0x217C, 0x0001, 0x0000, 0x002C])
+        .put(&command(0x17))
+        // Matrix 3 moves it 16 units away: move.l #16.0,$1C(a0) ; move.b #3,$C(a0)
+        .put(&[0x217C, 0x0010, 0x0000, 0x001C, 0x117C, 3, 0x000C])
+        .put(&command(0x14))
+        // A view of 64 by 64, CLEAR, DRAW_MODEL, PRESENT, then round for ever
+        .put(&[0x317C, 64, 0x0028, 0x317C, 64, 0x002A])
+        .put(
+            &[
+                command(0x40),
+                command(0x30),
+                command(0x41),
+                [0x60FE, 0x4E71],
+            ]
+            .concat(),
+        )
+        .at("model")
+        // N3DM, 3 vertices, 1 face, and 8 bytes of nothing
+        .put(&[0x4E33, 0x444D, 3, 1, 0, 0, 0, 0])
+        .put(&[0xFFF8, 0xFFF8, 0, 8, 0xFFF8, 0, 0, 8, 0])
+        // 3 corners, shining by itself, green, corners 0, 2 and 1
+        .put(&[0x0301, 0x07E0, 0, 0, 0, 0, 2, 1])
+        .file();
+    for (name, options, there) in [
+        (
+            "olivia-68040",
+            &["--cpu", "68040", "--ext", "olivia"][..],
+            true,
+        ),
+        ("olivia-68000", &["--ext", "sylvia,olivia"][..], true),
+        ("olivia-none", &["--cpu", "68040"][..], false),
+    ] {
+        let mut player = Player::with(&program, name, options, &[]);
+        let (width, dots) = picture_with(&mut player, (32, 40), 0x07E0);
+        let at = |x: usize, y: usize| dots.get(y * width + x).copied();
+        assert_eq!(
+            at(32, 40) == Some(0x07E0),
+            there,
+            "{name}: {:x?}",
+            at(32, 40)
+        );
+        // Outside the triangle there is no green.
+        assert_ne!(at(2, 2), Some(0x07E0), "{name}");
+        assert_ne!(at(60, 40), Some(0x07E0), "{name}");
+    }
+}

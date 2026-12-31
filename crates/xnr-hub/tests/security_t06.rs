@@ -12,9 +12,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+#[cfg(windows)]
 use std::time::Duration;
 
 use serde_json::{json, Value};
+#[cfg(windows)]
 use xnr_sandbox::{run_restricted, SandboxLimits};
 
 struct McpClient {

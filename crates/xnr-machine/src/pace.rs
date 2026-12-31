@@ -205,6 +205,7 @@ impl RamBus {
             self.pace.line = 0;
             self.pace.beam -= raster.line_end(line);
             self.frames += 1;
+            self.end_engine_frame();
         }
         // The DMA of the sound can have written the registers.
         let raster = self.raster();

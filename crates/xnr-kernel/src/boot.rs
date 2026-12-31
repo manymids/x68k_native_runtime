@@ -42,6 +42,22 @@ pub fn synthetic_boot(bus: &mut RamBus, layouts: &Layouts) -> Result<BootImage, 
     })
 }
 
+/// What the IOCS work says of the processor: its number at `$0CBC`, as the
+/// IPL ROM of the X68030 leaves it (0 for the 68000, 3 for the 68030, 4 for
+/// the 68040).
+pub fn tell_processor(
+    bus: &mut RamBus,
+    layouts: &Layouts,
+    cpu: xnr_types::CpuModel,
+) -> Result<(), AccessError> {
+    write_u8(
+        bus,
+        GuestAddr(0),
+        layouts.iocswork.get("mpu_type")?,
+        cpu.mpu_number(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{synthetic_boot, ENTRY, ROOT};

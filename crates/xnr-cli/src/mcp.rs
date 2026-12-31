@@ -783,7 +783,7 @@ impl<'a> Machine<'a> {
             "server": format!("xnr {}", env!("CARGO_PKG_VERSION")),
             "program": self.line,
             "elapsed_cycles": self.running.elapsed(),
-            "clock_hz": 10_000_000,
+            "clock_hz": u64::from(self.running.clock_mhz()) * 1_000_000,
             "ram_bytes": self.running.ram_len(),
             "width": width,
             "height": height,
@@ -1303,7 +1303,9 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--path" => path = args.next(),
             "--before" => before.extend(args.next()),
             // The other options are read later, and this one may stand among these.
-            "--memory" => rest.extend([flag].into_iter().chain(args.next())),
+            "--memory" | "--clock" | "--cpu" | "--ext" => {
+                rest.extend([flag].into_iter().chain(args.next()))
+            }
             "--layers" => {
                 let names = args.next().unwrap_or_default();
                 rules.layers = names.split(',').map(str::to_string).collect();

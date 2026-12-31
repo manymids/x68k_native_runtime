@@ -218,6 +218,7 @@ fn work_from_the_environment() {
             font,
             drives,
             GuestMemory::default(),
+            xnr_machine::Hardware::default(),
         )
         .unwrap();
         return work(On::M3(&mut started));

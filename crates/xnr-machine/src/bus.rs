@@ -62,6 +62,8 @@ enum Place {
     Scsi,
     Slots,
     Midi,
+    Sylvia,
+    Olivia,
     Sprite,
     Sram,
     Cgrom,
@@ -134,6 +136,8 @@ impl RamBus {
             scsi::BASE..=SCSI_LAST => (Place::Scsi, self.has_scsi),
             // Where the registers of boards are.
             0x00EA_E000..=0x00EA_FFFF => (Place::Slots, self.has_scsi),
+            0x00EB_5000..=0x00EB_5FFF if self.olivia.is_some() => (Place::Olivia, true),
+            0x00EB_7000..=0x00EB_7FFF if self.sylvia.is_some() => (Place::Sylvia, true),
             0x00EB_0000..=0x00EB_FFFF => (Place::Sprite, self.sprite.is_some()),
             SRAM_BASE..=SRAM_LAST => (Place::Sram, self.sram.is_some()),
             CGROM_BASE..=CGROM_LAST => (Place::Cgrom, self.cgrom.is_some()),
@@ -269,6 +273,8 @@ impl RamBus {
             Place::Crtc => self.crtc.as_ref()?.read(address),
             Place::Video => *self.video.as_ref()?.get(video_cell(address)?)?,
             Place::Sprite => *self.sprite.as_ref()?.get(sprite_cell(address)?)?,
+            Place::Sylvia => self.sylvia.as_ref()?.read(address - 0x00EB_7000),
+            Place::Olivia => self.olivia.as_ref()?.read(address - 0x00EB_5000),
             Place::Dmac => self.dmac.as_ref()?.read(address),
             Place::Mfp => {
                 self.settle();
@@ -360,6 +366,21 @@ impl RamBus {
             Place::Sprite => {
                 if let (Some(sprite), Some(cell)) = (&mut self.sprite, sprite_cell(address)) {
                     sprite[cell] = value;
+                }
+            }
+            Place::Sylvia => {
+                if let Some(sylvia) = &mut self.sylvia {
+                    sylvia.write(address - 0x00EB_7000, value, &self.ram);
+                }
+            }
+            Place::Olivia => {
+                let now_us = self.elapsed / 10;
+                if let Some(olivia) = &mut self.olivia {
+                    let mut memory = crate::olivia::Memory {
+                        ram: &mut self.ram,
+                        now_us,
+                    };
+                    olivia.write(address - 0x00EB_5000, value, &mut memory);
                 }
             }
             Place::Dmac => {

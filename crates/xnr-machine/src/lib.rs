@@ -17,6 +17,7 @@ mod ioc;
 mod joystick;
 mod mfp;
 mod midi;
+mod olivia;
 mod pace;
 mod ppi;
 mod rtc;
@@ -24,6 +25,7 @@ mod scc;
 mod screen;
 mod scsi;
 mod sound;
+mod sylvia;
 mod system_port;
 mod time;
 #[cfg(test)]
@@ -35,7 +37,7 @@ pub use sound::{SoundChange, SoundEvent};
 pub use time::{ChargeError, ClockStop, TimePolicy, VirtualClock};
 
 use xnr_types::keep::{sum, Broken, Keep, Source};
-use xnr_types::{keep, AddressMask, GuestAddr};
+use xnr_types::{keep, AddressMask, CpuModel, GuestAddr};
 
 /// XVI-class main RAM: 2 MiB, the P0 baseline.
 pub const XVI_RAM_BYTES: u32 = 2 * 1024 * 1024;
@@ -59,6 +61,26 @@ impl GuestMemory {
 impl Default for GuestMemory {
     fn default() -> Self {
         Self(XVI_RAM_BYTES >> 20)
+    }
+}
+
+/// What a machine is made of beyond its memory: the processor, and the
+/// engines of X68030 Serenity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hardware {
+    pub cpu: CpuModel,
+    /// Sylvia at `$EB7000`.
+    pub sylvia: bool,
+    /// Olivia at `$EB5000`.
+    pub olivia: bool,
+}
+
+impl From<CpuModel> for Hardware {
+    fn from(cpu: CpuModel) -> Self {
+        Self {
+            cpu,
+            ..Self::default()
+        }
     }
 }
 
@@ -185,6 +207,15 @@ pub struct RamBus {
     clock_mhz: u32,
     /// Fractional remainder for CPU-to-10MHz cycle scaling.
     clock_rem: i64,
+    /// Sylvia, the sprite engine of X68030 Serenity, at `$EB7000`.
+    sylvia: Option<sylvia::Sylvia>,
+    /// Olivia, its 3D engine, at `$EB5000`.
+    olivia: Option<olivia::Olivia>,
+    /// The last whole frame with what Olivia and Sylvia drew over it.
+    finished: Option<Picture>,
+    /// The processor that drives this bus. The bus itself keeps 24 address
+    /// lines: the CPU adapter refuses what lies above them on a wide CPU.
+    cpu_model: CpuModel,
 }
 
 impl RamBus {
@@ -231,6 +262,10 @@ impl RamBus {
             deliver_interrupts: true,
             clock_mhz: 10,
             clock_rem: 0,
+            sylvia: None,
+            olivia: None,
+            finished: None,
+            cpu_model: CpuModel::Mc68000,
         }
     }
 
@@ -444,6 +479,28 @@ impl RamBus {
         self.clock_rem = 0;
     }
 
+    /// The processor and the engines of `hardware`, and the clock of the
+    /// processor.
+    pub fn fit(&mut self, hardware: Hardware) {
+        self.set_cpu_model(hardware.cpu);
+        self.set_clock_mhz(hardware.cpu.default_clock_mhz());
+        if hardware.sylvia {
+            self.map_sylvia();
+        }
+        if hardware.olivia {
+            self.map_olivia();
+        }
+    }
+
+    /// The processor of this machine. It does not change the clock.
+    pub fn set_cpu_model(&mut self, model: CpuModel) {
+        self.cpu_model = model;
+    }
+
+    pub fn cpu_model(&self) -> CpuModel {
+        self.cpu_model
+    }
+
     /// Current CPU operating clock in MHz.
     pub fn clock_mhz(&self) -> u32 {
         self.clock_mhz
@@ -477,7 +534,15 @@ impl RamBus {
     }
 
     /// The frame as far as it is drawn, or `None` without [`Self::show_screen`].
+    /// When Olivia or Sylvia drew over the last whole frame, it is that frame.
     pub fn picture(&mut self) -> Option<Picture> {
+        if let Some(finished) = &self.finished {
+            return Some(finished.clone());
+        }
+        self.picture_as_drawn()
+    }
+
+    fn picture_as_drawn(&mut self) -> Option<Picture> {
         Some(self.screen.as_mut()?.picture(self.crtc.as_ref()?))
     }
 
@@ -616,6 +681,51 @@ impl RamBus {
         self.sprite.get_or_insert_with(|| vec![0; bus::SPRITE_LEN]);
     }
 
+    /// Map Sylvia, the sprite engine of X68030 Serenity, at `$EB7000`. It is
+    /// no part of an X68000 or an X68030; programs written for it use it.
+    pub fn map_sylvia(&mut self) {
+        self.sylvia.get_or_insert_with(sylvia::Sylvia::new);
+    }
+
+    /// Map Olivia, the 3D engine of X68030 Serenity, at `$EB5000`.
+    pub fn map_olivia(&mut self) {
+        self.olivia.get_or_insert_with(olivia::Olivia::new);
+    }
+
+    /// Whether Sylvia and Olivia are there.
+    pub fn engines(&self) -> (bool, bool) {
+        (self.sylvia.is_some(), self.olivia.is_some())
+    }
+
+    /// The beam has finished a frame: Olivia and then Sylvia draw over it.
+    fn end_engine_frame(&mut self) {
+        if self.sylvia.is_none() && self.olivia.is_none() {
+            return;
+        }
+        let base = self.picture_as_drawn();
+        let mut picture = base.unwrap_or_else(|| {
+            let (width, height) = self.crtc.as_ref().map_or((0, 0), |crtc| crtc.size());
+            Picture {
+                width,
+                height,
+                pixels: vec![0; width * height],
+            }
+        });
+        let (width, height) = (picture.width, picture.height);
+        let mut drew = false;
+        if let Some(olivia) = &mut self.olivia {
+            drew |= olivia.end_frame(&mut picture.pixels, width, height);
+        }
+        if let Some(sylvia) = &mut self.sylvia {
+            sylvia.end_frame();
+            if sylvia.shows() {
+                sylvia.paint(&mut picture.pixels, width, height);
+                drew = true;
+            }
+        }
+        self.finished = (drew && self.screen.is_some()).then_some(picture);
+    }
+
     /// Map the printer port at `$E8C000`. No printer is connected.
     pub fn map_printer(&mut self) {
         self.has_printer_port = true;
@@ -691,11 +801,11 @@ keep!(RamBus {
     ram, tvram, sram, reset_overlay,
     rtc, keys_down, joysticks, dmac, fdc, elapsed, frames, mfp, scc,
     crtc, gvram, opm, adpcm,
-    midi, area, system, ppi, ioc, video, sprite,
+    midi, area, system, ppi, ioc, video, sprite, sylvia, olivia,
     has_printer_port, has_sasi, has_scsi, has_rom_gap, adpcm_asks, dma_works, pace,
     first_fault, deliver_interrupts, clock_mhz, clock_rem,
 } but {
-    mask, cgrom, ipl, own_roms, screen, heard,
+    mask, cgrom, ipl, own_roms, screen, heard, cpu_model, finished,
 });
 
 #[cfg(test)]

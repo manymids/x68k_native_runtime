@@ -14,6 +14,8 @@ The menus of the apps and the other documents are in Japanese.
 - Graphics, text, sprite and BG screens, FM sound, ADPCM and MIDI output
 - Keyboard, mouse and two gamepads
 - Save states, 1 to 12 MB of memory, a clock of 10 to 100 MHz
+- The processor of an X68000 (68000) or of an X68030 (68EC030, 68EC030 with an FPU, 68030, and a 68040)
+- The Sylvia sprite engine and the Olivia 3D engine of the X68030 Serenity extension
 - Control from an LLM (MCP) or from scripts
 
 ## Getting started
@@ -50,6 +52,8 @@ DRIVER.X
 MYGAME.X
 ```
 
+To run software as on an X68030, add `--cpu 68030` (or `68ec030`, `68ec030+fpu`, `68040`) to `game.txt`, each word on its own line. `--ext sylvia,olivia` adds the Sylvia and Olivia engines. The same lines work in the Android and Linux apps.
+
 Your software appears in the 「ファイル」 (File) menu. The original files are never changed: the software runs on a copy in `saves`, and what it saves stays there.
 
 ### Android app
@@ -61,6 +65,17 @@ python tools/android/build.py
 ```
 
 This makes `target/android/xnr.apk`. Put your software in `Android/data/xnr.app/files/games` on the device, laid out as for the Windows app.
+
+### Linux app
+
+`xnr-window` for Linux shows the picture in a window of the X Window System (Xwayland under Wayland) and plays the sound through `pw-cat`, `pacat` or `aplay`, the first one that is installed. It needs no library to build.
+
+```sh
+cargo build --release -p xnr-cli -p xnr-linux
+target/release/xnr-window --play mygame
+```
+
+It finds `xnr` and the `games` folder next to itself; `--xnr` and `--games` name others. Without them the games are in `~/.local/share/xnr/games`, and the copies and save states are in `~/.local/share/xnr` either way. `--run` takes the arguments of `xnr play` instead of a game, and `--cpu`, `--ext`, `--memory` and `--clock` go before it. There are no menus: F11 saves the state, F12 loads it, and Scroll Lock makes the arrows, Z and X the joystick of port 0.
 
 ### Command line
 
@@ -105,6 +120,7 @@ A compatible font is built in. To see the original letter shapes, use a CGROM du
 - Japanese input (`ASK68K.SYS` and the like), external MIDI sound modules and physical gamepads have not been tested enough.
 - Some behavior of the devices is not settled by any document and has not been checked on a real machine. [docs/device-sources.md](docs/device-sources.md) (in Japanese) lists it.
 - A save state may not load in another version of XNR.
+- The X68030 runs as an X68000 with a faster processor: the IPL ROM of the X68030, memory above 12 MB and the 32-bit address space beyond $00FFFFFF are not there (the high byte of an address is not looked at). The Sylvia and Olivia engines follow their specifications; neither has been compared dot by dot with other implementations yet.
 
 ## Development
 

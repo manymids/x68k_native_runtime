@@ -616,3 +616,61 @@ fn a_state_with_another_memory_is_refused() {
         assert_eq!(result.is_ok(), number == 5, "{number}");
     }
 }
+
+#[test]
+fn the_engines_of_serenity_are_there_only_when_mapped() {
+    let mut bus = RamBus::xvi();
+    // Without it nothing drives the lines there.
+    assert_eq!(read(&mut bus, 0x00EB_702C), 0xFF);
+    bus.fit(Hardware {
+        cpu: CpuModel::Mc68030,
+        sylvia: true,
+        olivia: true,
+    });
+    assert_eq!(bus.engines(), (true, true));
+    assert_eq!(bus.clock_mhz(), 25);
+    // Olivia's VP_W starts at 256.
+    assert_eq!(word(&mut bus, 0x00EB_5028), 256);
+    assert_eq!(read(&mut bus, 0x00EB_702C), 0);
+}
+
+/// A picture in RAM goes to Sylvia, and comes over the next whole frame.
+#[test]
+fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
+    let mut bus = RamBus::xvi();
+    bus.fit(Hardware {
+        cpu: CpuModel::Mc68030,
+        sylvia: true,
+        olivia: false,
+    });
+    bus.show_screen();
+    // A 2 × 2 picture of white at $8000.
+    for at in 0..4 {
+        write_word(&mut bus, 0x8000 + at * 2, 0xF800);
+    }
+    let base = 0x00EB_7000;
+    write(&mut bus, base + 0x002, 7);
+    write_word(&mut bus, base + 0x01C, 2);
+    write_word(&mut bus, base + 0x01E, 2);
+    write_word(&mut bus, base + 0x020, 0x0001);
+    write(&mut bus, base, 0x01);
+    assert_eq!(read(&mut bus, base + 0x02C), 1);
+    write(&mut bus, base + 0x018, 0x00);
+    write(&mut bus, base + 0x019, 0x80);
+    write(&mut bus, base + 0x01A, 0x00);
+    write(&mut bus, base, 0x04);
+    write_word(&mut bus, base + 0x004, 10);
+    write_word(&mut bus, base + 0x006, 20);
+    write(&mut bus, base + 0x014, 255);
+    write(&mut bus, base + 0x012, 0x04);
+    write(&mut bus, base, 0x08);
+    let frames = bus.frames();
+    while bus.frames() == frames {
+        bus.advance_mfp(1_000);
+    }
+    let picture = bus.picture().unwrap();
+    let at = |x: usize, y: usize| picture.pixels[y * picture.width + x];
+    assert_eq!(at(10, 20), 0xF800);
+    assert_eq!(at(11, 21), 0xF800);
+    assert_ne!(at(12, 20), 0xF800);
+}

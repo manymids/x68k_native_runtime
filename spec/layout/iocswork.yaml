@@ -842,3 +842,11 @@
   target: xnr_m3
   status: specified_unverified
   sources: [xnr]
+- id: iw_mpu_type
+  offset: 0xcbc
+  width: 1
+  name: mpu_type
+  meaning: "MPU の種類。0 は 68000、3 は 68030、4 は 68040。X68030 の IPL ROM が起動時に書く"
+  target: iplrom_1.3
+  status: specified_unverified
+  sources: [public:iocs_work_area]

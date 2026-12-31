@@ -127,6 +127,7 @@ impl VmClient {
             for device in &software.devices {
                 cmd.args(["--device", device]);
             }
+            cmd.args(&software.machine);
         }
         if spec.profile.allows_xnrsvc() {
             cmd.arg("--xnrsvc");
@@ -297,12 +298,19 @@ pub fn default_xnr_exe() -> PathBuf {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn a_worker_that_does_not_answer_is_given_up() {
         // Reads all of its input before it says anything.
-        let mut silent = Command::new("findstr");
-        silent.arg("NOTHING-HAS-THIS").stderr(Stdio::null());
+        let mut silent = if cfg!(windows) {
+            let mut findstr = Command::new("findstr");
+            findstr.arg("NOTHING-HAS-THIS");
+            findstr
+        } else {
+            let mut cat = Command::new("sh");
+            cat.args(["-c", "cat >/dev/null"]);
+            cat
+        };
+        silent.stderr(Stdio::null());
         let mut client = VmClient::start(silent, Duration::from_millis(300)).unwrap();
         let began = std::time::Instant::now();
         let result = client.call_with_xnrsvc("worker.ping", json!({}), |_, _| Ok(json!({})));

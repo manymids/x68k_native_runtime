@@ -12,6 +12,8 @@ X68000 のプログラムを、純正の ROM も OS も使わずに動かすラ�
 - 画面（グラフィック、テキスト、スプライト、BG）、FM 音源、ADPCM、MIDI 出力
 - キーボード、マウス、ゲームパッド 2 台
 - 途中の保存と再開、メモリー 1〜12 MB、クロック 10〜100 MHz
+- X68000 の CPU（68000）と X68030 の CPU（68EC030、FPU 付き 68EC030、68030）、それに 68040
+- X68030 Serenity 拡張の Sylvia（スプライトエンジン）と Olivia（3D エンジン）
 - LLM（MCP）やスクリプトから操作する
 
 ## 動かし方
@@ -48,6 +50,8 @@ DRIVER.X
 MYGAME.X
 ```
 
+X68030 として動かすには、`game.txt` に `--cpu` と `68030`（または `68ec030`、`68ec030+fpu`、`68040`）を 1 行ずつ足します。`--ext` と `sylvia,olivia` を足すと Sylvia と Olivia が付きます。Android アプリと Linux アプリでも同じ書き方です。
+
 置いたソフトは「ファイル」メニューに出ます。元のファイルは書き換えません。ソフトは `saves` に作った写しで動き、セーブもそこに残ります。
 
 ### Android アプリ
@@ -59,6 +63,17 @@ python tools/android/build.py
 ```
 
 `target/android/xnr.apk` ができます。ソフトは、端末の `Android/data/xnr.app/files/games` に、Windows アプリと同じ形で置きます。
+
+### Linux アプリ
+
+Linux 用の `xnr-window` は、画面を X Window System（Wayland では Xwayland）のウィンドウに出し、音を `pw-cat`、`pacat`、`aplay` のうち入っている最初のもので鳴らします。ビルドに追加のライブラリは要りません。
+
+```sh
+cargo build --release -p xnr-cli -p xnr-linux
+target/release/xnr-window --play mygame
+```
+
+`xnr` と `games` フォルダーは自分と同じ場所から探します。別の場所は `--xnr` と `--games` で指定します。なければ `games` は `~/.local/share/xnr/games` で、ディスクの写しと途中の保存はどちらの場合も `~/.local/share/xnr` に置きます。`--run` のあとに `xnr play` の引数を書くと、ゲームの代わりにそれを動かします。`--cpu`、`--ext`、`--memory`、`--clock` は `--run` より前に書きます。メニューはありません。F11 で途中を保存、F12 で再開、Scroll Lock でカーソルキーと Z、X をジョイスティック（ポート 0）に切り替えます。
 
 ### コマンドライン
 
@@ -103,6 +118,7 @@ target/release/xnr-hub --env demo ui
 - 日本語入力（`ASK68K.SYS` など）、外付けの MIDI 音源、実物のゲームパッドでの動作は、十分に確かめていません。
 - 装置の動きの一部は、資料で決まらず、実機でも確かめていません。[docs/device-sources.md](docs/device-sources.md) に書いてあります。
 - 途中の保存は、XNR の版が変わると読めないことがあります。
+- X68030 は「CPU が速い X68000」として動きます。X68030 の IPL ROM、12 MB を超えるメモリー、$00FFFFFF より上の 32 ビットのアドレス空間はありません（アドレスの上位 1 バイトは見ません）。Sylvia と Olivia は仕様書どおりに作ったもので、ほかの実装と見比べてはいません。
 
 ## 開発
 

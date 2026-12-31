@@ -14,6 +14,7 @@ members = [
     "crates/xnr-platform",
     "crates/xnr-sandbox",
     "crates/xnr-hub",
+    "crates/xnr-linux",
 ]
 
 [workspace.package]

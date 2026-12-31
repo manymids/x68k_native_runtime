@@ -60,8 +60,9 @@ pub use load::Kind;
 pub use load::{load_x, LoadError, Loaded};
 pub use m0::{boot_m0, boot_m1, M0Error, M0Stop, M1Stop, M0_STEP_LIMIT};
 pub use run::{
-    run_program, run_program_watched, run_program_watched_with_steps, run_x, run_x_on,
-    run_x_with_input, FaultKind, GuestOutput, Output, RunError, Typed, Typist, ENVIRONMENT_ROOM,
+    run_program, run_program_on, run_program_watched, run_program_watched_with_steps, run_x,
+    run_x_on, run_x_with_input, FaultKind, GuestOutput, Output, RunError, Typed, Typist,
+    ENVIRONMENT_ROOM,
 };
 pub use running::{Hit, Running, Stop};
 pub use scenario::{
@@ -72,7 +73,10 @@ pub use shell::{to_guest as guest_text, Display, Reply, Session, LINE_MAX, PATH}
 pub use state::StateError;
 pub use vfs::{HostFolder, Kept};
 pub use watch::{Answer, Call, Family, Happening, Watcher, Way};
-pub use xnr_machine::{GuestMemory, Messages, Picture, SoundChange, SoundEvent, TimePolicy};
+pub use xnr_machine::{
+    GuestMemory, Hardware, Messages, Picture, SoundChange, SoundEvent, TimePolicy,
+};
+pub use xnr_types::CpuModel;
 
 /// The DOS calls the runtime answers, by the low byte of their word. One that
 /// is answered for some of its uses only is among them.
@@ -88,10 +92,11 @@ pub fn dos_calls() -> Vec<u32> {
     (0..0x100).filter(answered).collect()
 }
 
-/// The IOCS calls the runtime answers.
+/// The IOCS calls the runtime answers on an X68000, which is the machine that
+/// `describe` speaks of.
 pub fn iocs_calls() -> Vec<u32> {
     (0..0x100)
-        .filter(|call| xnr_abi::iocs_call(*call))
+        .filter(|call| xnr_abi::iocs_call_on(xnr_types::CpuModel::Mc68000, *call))
         .collect()
 }
 
