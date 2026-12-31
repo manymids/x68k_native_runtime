@@ -480,6 +480,13 @@ impl RamBus {
         self.frames
     }
 
+    /// Cycles of 10 MHz in one frame as the CRTC is set now.
+    pub fn frame_cycles(&self) -> i32 {
+        self.crtc
+            .as_ref()
+            .map_or(crtc::VSYNC_NORM, crtc::Crtc::vertical_cycles)
+    }
+
     /// Operands the DMA controller has moved. One access of the guest can move
     /// many, so whoever looks at the host's clock counts these too.
     pub fn dma_operands(&self) -> u64 {

@@ -250,6 +250,11 @@ impl<'a> Running<'a> {
         self.machine.cpu.pc().0 & 0x00FF_FFFF
     }
 
+    /// Frames a second of the real machine with the CRTC as it is set now.
+    pub fn fps(&self) -> f64 {
+        10_000_000.0 / f64::from(self.machine.bus.frame_cycles().max(1))
+    }
+
     /// The clock of the processor in MHz.
     pub fn clock_mhz(&self) -> u32 {
         self.machine.bus.clock_mhz()
