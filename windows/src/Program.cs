@@ -11,7 +11,7 @@ namespace XnrWindow
 {
     static class Program
     {
-        const string Usage = "xnr-window.exe [--games FOLDER] [--volume 0-100] [--memory 1-12] [--clock 10-100] [--midi NAME|none] [--record FILE.wav] [--play GAME | --run ARGUMENTS OF xnr play...]";
+        const string Usage = "xnr-window.exe [--games FOLDER] [--volume 0-100] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia,mercury] [--midi NAME|none] [--record FILE.wav] [--play GAME | --run ARGUMENTS OF xnr play...]";
 
         [STAThread]
         static int Main(string[] words)
@@ -66,6 +66,20 @@ namespace XnrWindow
                     case "--memory":
                         options.Memory = Memory.Read(value);
                         if (options.Memory == 0)
+                        {
+                            return null;
+                        }
+                        break;
+                    case "--cpu":
+                        options.Cpu = Processor.Read(value);
+                        if (options.Cpu == null)
+                        {
+                            return null;
+                        }
+                        break;
+                    case "--ext":
+                        options.Ext = Processor.ReadEngines(value);
+                        if (options.Ext == null)
                         {
                             return null;
                         }

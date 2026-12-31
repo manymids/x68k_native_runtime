@@ -13,6 +13,15 @@ mod helpers;
 mod opm;
 mod tables;
 
+/// What the other FM chips of Yamaha have in common with this one, for the
+/// YMF288 of `xnr-sound`. Added here: only the visibility is not upstream's.
+pub mod shared {
+    pub use crate::fm::{S_ALGORITHM_OPS as ALGORITHM_OPS, effective_rate};
+    pub use crate::tables::{
+        abs_sin_attenuation, attenuation_increment, attenuation_to_volume, detune_adjustment,
+    };
+}
+
 use fm::{FmEngine, FmRegisters};
 use opm::OpmRegisters;
 

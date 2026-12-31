@@ -26,7 +26,8 @@ pub(crate) static SIN_TABLE: [u16; 256] = [
 // Given a sin (phase) input where the range 0..2*PI is mapped onto 10 bits,
 // return the absolute value of sin(input), logarithmically-adjusted and
 // treated as an attenuation value, in 4.8 fixed point format.
-pub(crate) fn abs_sin_attenuation(input: u32) -> u32 {
+/// The attenuation of the sine at a phase.
+pub fn abs_sin_attenuation(input: u32) -> u32 {
     let mut input = input;
     // If the top bit is set, we're in the second half of the curve
     // which is a mirror image, so invert the index.
@@ -67,7 +68,8 @@ pub(crate) static POWER_TABLE: [u16; 256] = [
 
 // Given a 5.8 fixed point logarithmic attenuation value, return a 13-bit
 // linear volume. Looks up the fractional part, then shifts by the whole.
-pub(crate) fn attenuation_to_volume(input: u32) -> u32 {
+/// The volume at an attenuation.
+pub fn attenuation_to_volume(input: u32) -> u32 {
     (POWER_TABLE[(input & 0xFF) as usize] as u32) >> (input >> 8)
 }
 
@@ -85,7 +87,8 @@ pub(crate) static ATTENUATION_INCREMENT_TABLE: [u32; 64] = [
 // Given a 6-bit ADSR rate value and a 3-bit stepping index, return a 4-bit
 // increment to the attenuation for this step (or for the attack case, the
 // fractional scale factor to decrease by).
-pub(crate) fn attenuation_increment(rate: u32, index: u32) -> u32 {
+/// The step of an envelope.
+pub fn attenuation_increment(rate: u32, index: u32) -> u32 {
     crate::helpers::bitfield(
         ATTENUATION_INCREMENT_TABLE[rate as usize],
         (4 * index) as i32,
@@ -132,7 +135,8 @@ pub(crate) static DETUNE_TABLE: [[u8; 4]; 32] = [
     [0, 8, 16, 22],
 ];
 
-pub(crate) fn detune_adjustment(detune: u32, keycode: u32) -> i32 {
+/// What a detune adds to a phase step.
+pub fn detune_adjustment(detune: u32, keycode: u32) -> i32 {
     let result = DETUNE_TABLE[keycode as usize][(detune & 3) as usize] as i32;
     if crate::helpers::bit(detune, 2) != 0 {
         -result

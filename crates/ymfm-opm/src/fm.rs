@@ -73,7 +73,8 @@ impl Default for OpdataCache {
 
 // Apply KSR to the raw ADSR rate, ignoring ksr if the
 // raw value is 0, and clamping to 63.
-pub(crate) fn effective_rate(rawrate: u32, ksr: u32) -> u32 {
+/// The rate of an envelope with its key scaling.
+pub fn effective_rate(rawrate: u32, ksr: u32) -> u32 {
     if rawrate == 0 {
         0
     } else {
@@ -944,7 +945,8 @@ const fn algorithm_encode(
     (op2in | (op3in << 1) | (op4in << 4) | (op1out << 7) | (op2out << 8) | (op3out << 9)) as u32
 }
 
-static S_ALGORITHM_OPS: [u32; 12] = [
+/// Which operator goes into which, for each algorithm.
+pub static S_ALGORITHM_OPS: [u32; 12] = [
     algorithm_encode(1, 2, 3, 0, 0, 0), //  0: O1 -> O2 -> O3 -> O4 -> out (O4)
     algorithm_encode(0, 5, 3, 0, 0, 0), //  1: (O1 + O2) -> O3 -> O4 -> out (O4)
     algorithm_encode(0, 2, 6, 0, 0, 0), //  2: (O1 + (O2->O3)) -> O4 -> out (O4)

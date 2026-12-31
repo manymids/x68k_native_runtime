@@ -23,6 +23,13 @@ pub enum SoundChange {
     Silent(u8),
     /// A byte sent by MIDI.
     Midi(u8),
+    /// A register of the YMF288 of the Mercury Unit, bit 8 for its second
+    /// bank, and its value.
+    Opn(u16, u8),
+    /// Timer A of the YMF288 has ended, where it holds keys.
+    OpnTimerA,
+    /// What the PCM of the Mercury Unit puts out from now on, left and right.
+    Pcm(i16, i16),
 }
 
 /// A change and its time, in cycles of 10 MHz since the machine began.

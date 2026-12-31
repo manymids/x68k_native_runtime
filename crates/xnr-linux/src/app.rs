@@ -14,7 +14,7 @@ use crate::child::{self, Message};
 use crate::keys::{self, Keys};
 use crate::x11::{Display, Event};
 
-const USAGE: &str = "usage: xnr-window [--xnr PATH] [--games FOLDER] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia] [--size WIDTHxHEIGHT] [--shot FILE.ppm --frames N] [--play GAME | --run ARGUMENTS OF xnr play...]";
+const USAGE: &str = "usage: xnr-window [--xnr PATH] [--games FOLDER] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia,mercury] [--size WIDTHxHEIGHT] [--shot FILE.ppm --frames N] [--play GAME | --run ARGUMENTS OF xnr play...]";
 
 /// What the user asked for.
 #[derive(Debug, Default, PartialEq, Eq)]

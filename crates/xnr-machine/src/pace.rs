@@ -17,6 +17,7 @@ const DISK_BYTE: i32 = 160;
 const ACCEPT_CLOCKS: i32 = 44;
 
 const FLOPPY: usize = 0;
+const MERCURY: usize = 2;
 const ADPCM: usize = 3;
 const CHANNELS: usize = 4;
 
@@ -153,6 +154,7 @@ impl RamBus {
                 self.turn_dma(FLOPPY);
             }
         }
+        self.play_mercury();
         while self.pace.beam >= self.raster().line_end(self.pace.line) {
             self.finish_line();
         }
@@ -161,7 +163,29 @@ impl RamBus {
         if self.disk_waits() {
             left = left.min(self.pace.disk);
         }
+        if let Some(mercury) = &self.mercury {
+            left = left.min(mercury.until(self.elapsed));
+        }
         self.pace.left = left.max(1);
+    }
+
+    /// The frames of the Mercury Unit that are due. When it has none left it
+    /// asks the DMA controller for words, at most the four bytes of a frame.
+    fn play_mercury(&mut self) {
+        let now = self.elapsed;
+        while self.mercury.as_ref().is_some_and(|unit| unit.is_due(now)) {
+            for _ in 0..4 {
+                if self.mercury.as_ref().is_some_and(|unit| !unit.is_empty()) {
+                    break;
+                }
+                self.mercury_asks = true;
+                self.turn_dma(MERCURY);
+                self.mercury_asks = false;
+            }
+            if let Some((left, right)) = self.mercury.as_mut().and_then(|unit| unit.next_frame()) {
+                self.hear(SoundChange::Pcm(left, right));
+            }
+        }
     }
 
     /// Give the timers and the clock the time up to now.
@@ -179,6 +203,9 @@ impl RamBus {
                 .as_ref()
                 .map_or(crtc::VSYNC_NORM, crtc::Crtc::vertical_cycles);
             mfp.step_cycles(cycles, frame);
+        }
+        if self.mercury.as_mut().is_some_and(|unit| unit.pass(cycles)) {
+            self.hear(SoundChange::OpnTimerA);
         }
         let Some((asks, timer_a)) = self.opm.as_mut().map(|opm| opm.pass(cycles)) else {
             return;
@@ -298,7 +325,13 @@ impl RamBus {
         match level {
             6 => self.mfp.as_ref().is_some_and(|mfp| mfp.has_pending()),
             5 => self.scc.as_ref().is_some_and(|scc| scc.has_interrupt()),
-            4 => self.midi.as_ref().is_some_and(|midi| midi.has_interrupt()),
+            4 => {
+                self.midi.as_ref().is_some_and(|midi| midi.has_interrupt())
+                    || self
+                        .mercury
+                        .as_ref()
+                        .is_some_and(|unit| unit.has_interrupt())
+            }
             3 => self.dmac.as_ref().is_some_and(|dmac| dmac.has_interrupt()),
             1 => self.ioc.as_ref().is_some_and(|ioc| ioc.has_interrupt()),
             _ => false,
@@ -314,7 +347,10 @@ impl RamBus {
         match level {
             6 => self.mfp.as_mut()?.acknowledge(),
             5 => self.scc.as_ref()?.interrupt_vector(),
-            4 => self.midi.as_mut()?.acknowledge(),
+            4 => match self.midi.as_mut().filter(|midi| midi.has_interrupt()) {
+                Some(midi) => midi.acknowledge(),
+                None => Some(self.mercury.as_mut()?.acknowledge()),
+            },
             3 => self.dmac.as_mut()?.acknowledge(),
             _ => self.ioc.as_mut()?.acknowledge(),
         }

@@ -5,6 +5,7 @@
 //! XVI. What comes from where is in `docs/device-sources.md`.
 
 mod adpcm;
+mod ymf288;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -13,6 +14,7 @@ use xnr_machine::{SoundChange, SoundEvent};
 use ymfm_opm::{Ym2151, YmfmOutput2};
 
 use crate::adpcm::Voice;
+use crate::ymf288::Ymf288;
 
 /// Samples in a second: the 4 MHz of the YM2151, divided by 64.
 pub const RATE: u32 = 62_500;
@@ -35,6 +37,50 @@ const FM_GAIN: f32 = 0.5;
 /// they are mixed through 1.5 + 2.2 and 3.9 kOhm.
 const ADPCM_GAIN: f32 = FM_GAIN * 32.0 * 3.9 / (1.5 + 2.2);
 
+/// How loud the YMF288 and the PCM of the Mercury Unit are, beside the YM2151.
+/// Their ratios are those of `goose_sharp_x68000`.
+const OPN_GAIN: f32 = FM_GAIN;
+const PCM_GAIN: f32 = 0.75;
+
+/// Samples of the YMF288 and of this crate in the same time: 500000 / 9 and
+/// 62500 in a second.
+const OPN_SAMPLES: u32 = 8;
+const OWN_SAMPLES: u32 = 9;
+
+/// The YMF288 and where it is between two of its samples.
+#[derive(Clone)]
+struct Opn {
+    chip: Ymf288,
+    at: u32,
+    last: [i32; 2],
+    next: [i32; 2],
+}
+
+impl Opn {
+    fn new() -> Self {
+        Self {
+            chip: Ymf288::new(),
+            at: 0,
+            last: [0; 2],
+            next: [0; 2],
+        }
+    }
+
+    fn sample(&mut self) -> [f32; 2] {
+        self.at += OPN_SAMPLES;
+        while self.at >= OWN_SAMPLES {
+            self.at -= OWN_SAMPLES;
+            self.last = self.next;
+            self.next = self.chip.sample();
+        }
+        let part = self.at as f32 / OWN_SAMPLES as f32;
+        [0, 1].map(|side| {
+            let step = (self.next[side] - self.last[side]) as f32;
+            self.last[side] as f32 + step * part
+        })
+    }
+}
+
 /// Makes the sound.
 #[derive(Clone)]
 pub struct Synth {
@@ -49,6 +95,10 @@ pub struct Synth {
     adpcm: Voice,
     /// How loud the MSM6258 is on the left and on the right.
     sides: [f32; 2],
+    /// Nothing until the YMF288 is written to.
+    opn: Option<Box<Opn>>,
+    /// The frame of the PCM of the Mercury Unit that is held.
+    pcm: [i16; 2],
 }
 
 impl fmt::Debug for Synth {
@@ -74,6 +124,8 @@ impl Synth {
             keys: 0,
             adpcm: Voice::new(),
             sides: [ADPCM_GAIN; 2],
+            opn: None,
+            pcm: [0; 2],
         }
     }
 
@@ -102,6 +154,16 @@ impl Synth {
                 self.sides = [2, 1].map(|bit| if sides & bit == 0 { ADPCM_GAIN } else { 0.0 });
             }
             SoundChange::Midi(_) => {}
+            SoundChange::Opn(register, value) => {
+                let opn = self.opn.get_or_insert_with(|| Box::new(Opn::new()));
+                opn.chip.write(register, value);
+            }
+            SoundChange::OpnTimerA => {
+                if let Some(opn) = &mut self.opn {
+                    opn.chip.timer_a();
+                }
+            }
+            SoundChange::Pcm(left, right) => self.pcm = [left, right],
         }
     }
 
@@ -141,9 +203,12 @@ impl Synth {
                 } else {
                     self.adpcm.next()
                 };
+                let opn = self.opn.as_mut().map_or([0.0; 2], |opn| opn.sample());
                 // `as` stops at the ends of 16 bits.
                 [0, 1].map(|side| {
-                    (fm.data[side] as f32 * FM_GAIN + adpcm * self.sides[side]).round() as i16
+                    let mercury = opn[side] * OPN_GAIN + f32::from(self.pcm[side]) * PCM_GAIN;
+                    (fm.data[side] as f32 * FM_GAIN + adpcm * self.sides[side] + mercury).round()
+                        as i16
                 })
             }));
         }
@@ -435,5 +500,66 @@ mod tests {
             rest = later;
         }
         println!("{:?} for a second", began.elapsed() / 10);
+    }
+}
+
+#[cfg(test)]
+mod mercury_tests {
+    use super::*;
+
+    fn play(changes: &[SoundChange]) -> Vec<[i16; 2]> {
+        let events: Vec<_> = changes
+            .iter()
+            .map(|&change| SoundEvent { at: 0, change })
+            .collect();
+        let mut out = Vec::new();
+        Synth::new(0).play(&events, u64::from(RATE) * CYCLES / 10, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_frame_of_pcm_is_held() {
+        let out = play(&[SoundChange::Pcm(1000, -2000)]);
+        assert!(out.iter().all(|&frame| frame == [750, -1500]));
+    }
+
+    #[test]
+    fn the_ymf288_sounds_an_fm_tone_on_the_side_that_is_chosen() {
+        // Channel 1: the last operator alone, at 617 * 55555.6 / 2^17 = 261.5 Hz, on the left.
+        let mut changes = vec![
+            SoundChange::Opn(0xB0, 0x07),
+            SoundChange::Opn(0xB4, 0x80),
+            SoundChange::Opn(0xA4, 0x22),
+            SoundChange::Opn(0xA0, 0x69),
+        ];
+        for slot in [0x00, 0x04, 0x08, 0x0C] {
+            changes.extend([
+                SoundChange::Opn(0x30 + slot, 0x01),
+                SoundChange::Opn(0x40 + slot, if slot == 0x0C { 0 } else { 0x7F }),
+                SoundChange::Opn(0x50 + slot, 0x1F),
+                SoundChange::Opn(0x80 + slot, 0x0F),
+            ]);
+        }
+        changes.push(SoundChange::Opn(0x28, 0xF0));
+        let out = play(&changes);
+        assert!(out.iter().all(|frame| frame[1] == 0));
+        let rises = out
+            .windows(2)
+            .filter(|pair| pair[0][0] < 0 && pair[1][0] >= 0)
+            .count();
+        // A tenth of a second.
+        assert!((25..=27).contains(&rises), "{rises} waves");
+    }
+
+    #[test]
+    fn the_ssg_of_the_ymf288_sounds_on_both_sides() {
+        let out = play(&[
+            SoundChange::Opn(0x00, 0x1C),
+            SoundChange::Opn(0x01, 0x01),
+            SoundChange::Opn(0x07, 0x3E),
+            SoundChange::Opn(0x08, 0x0F),
+        ]);
+        assert!(out.iter().any(|frame| frame[0] > 500));
+        assert!(out.iter().all(|frame| frame[0] == frame[1]));
     }
 }

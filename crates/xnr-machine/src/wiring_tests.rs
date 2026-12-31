@@ -626,6 +626,7 @@ fn the_engines_of_serenity_are_there_only_when_mapped() {
         cpu: CpuModel::Mc68030,
         sylvia: true,
         olivia: true,
+        mercury: false,
     });
     assert_eq!(bus.engines(), (true, true));
     assert_eq!(bus.clock_mhz(), 25);
@@ -642,6 +643,7 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
         cpu: CpuModel::Mc68030,
         sylvia: true,
         olivia: false,
+        mercury: false,
     });
     bus.show_screen();
     // A 2 × 2 picture of white at $8000.
@@ -673,4 +675,87 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
     assert_eq!(at(10, 20), 0xF800);
     assert_eq!(at(11, 21), 0xF800);
     assert_ne!(at(12, 20), 0xF800);
+}
+
+fn with_mercury() -> RamBus {
+    let mut bus = RamBus::xvi();
+    bus.fit(Hardware {
+        mercury: true,
+        ..Hardware::default()
+    });
+    bus
+}
+
+#[test]
+fn the_mercury_unit_is_there_only_when_it_is_fitted() {
+    let status = GuestAddr(0x00EC_C0A1);
+    assert!(RamBus::xvi().read_byte(status).is_err());
+    assert_eq!(with_mercury().read_byte(status), Ok(0x0F));
+}
+
+#[test]
+fn dma_channel_2_feeds_the_pcm_of_the_mercury_unit_at_its_rate() {
+    let mut bus = with_mercury();
+    let words: [u16; 4] = [0x0100, 0x0200, 0x0300, 0x0400];
+    for (at, word) in (0x2000..).step_by(2).zip(words) {
+        bus.write_word(GuestAddr(at), word).unwrap();
+    }
+    // Stereo at 48 kHz.
+    bus.write_byte(GuestAddr(0x00EC_C091), 0xB2).unwrap();
+    let dma = 0x00E8_4080;
+    bus.write_byte(GuestAddr(dma + 0x04), 0x88).unwrap();
+    bus.write_byte(GuestAddr(dma + 0x05), 0x12).unwrap();
+    bus.write_byte(GuestAddr(dma + 0x06), 0x04).unwrap();
+    bus.write_word(GuestAddr(dma + 0x0A), 4).unwrap();
+    bus.write_long(GuestAddr(dma + 0x0C), 0x2000).unwrap();
+    bus.write_long(GuestAddr(dma + 0x14), 0x00EC_C080).unwrap();
+    bus.write_byte(GuestAddr(dma + 0x07), 0x80).unwrap();
+    bus.listen();
+    bus.take_sound();
+    // Two frames are due after 1/24000 s, which is 417 cycles.
+    bus.advance_mfp(500);
+    let frames: Vec<_> = bus
+        .take_sound()
+        .into_iter()
+        .filter_map(|event| match event.change {
+            SoundChange::Pcm(left, right) => Some((left, right)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(frames, [(0x0100, 0x0200), (0x0300, 0x0400)]);
+    assert_eq!(bus.read_byte(GuestAddr(dma)).unwrap() & 0x80, 0x80);
+}
+
+#[test]
+fn the_sampling_clock_of_the_mercury_unit_shows_on_pcl_of_channel_2() {
+    let status = GuestAddr(0x00E8_4080);
+    let edges = |bus: &mut RamBus| {
+        let mut last = bus.read_byte(status).unwrap() & 1;
+        let mut edges = 0;
+        // A thousandth of a second in steps of 10 cycles.
+        for _ in 0..1_000 {
+            bus.advance_mfp(10);
+            let now = bus.read_byte(status).unwrap() & 1;
+            edges += u32::from(now != last);
+            last = now;
+        }
+        edges
+    };
+    // 44.1 kHz has 88.2 edges in that time.
+    assert!((87..=89).contains(&edges(&mut with_mercury())));
+    assert_eq!(edges(&mut RamBus::xvi()), 0);
+}
+
+#[test]
+fn a_timer_of_the_mercury_unit_asks_at_level_4() {
+    let mut bus = with_mercury();
+    for (register, value) in [(0x26, 0xFF), (0x27, 0x0A)] {
+        bus.write_byte(GuestAddr(0x00EC_C0C1), register).unwrap();
+        bus.write_byte(GuestAddr(0x00EC_C0C3), value).unwrap();
+    }
+    bus.write_byte(GuestAddr(0x00EC_C0B1), 0x44).unwrap();
+    bus.advance_mfp(3_200);
+    assert_eq!(bus.pending_interrupt(), Some(4));
+    assert_eq!(bus.acknowledge_interrupt(4), Some(0x44));
+    assert_eq!(bus.pending_interrupt(), None);
 }
