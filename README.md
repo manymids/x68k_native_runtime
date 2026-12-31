@@ -120,7 +120,7 @@ A compatible font is built in. To see the original letter shapes, use a CGROM du
 - Japanese input (`ASK68K.SYS` and the like), external MIDI sound modules and physical gamepads have not been tested enough.
 - Some behavior of the devices is not settled by any document and has not been checked on a real machine. [docs/device-sources.md](docs/device-sources.md) (in Japanese) lists it.
 - A save state may not load in another version of XNR.
-- The X68030 runs as an X68000 with a faster processor: the IPL ROM of the X68030, memory above 12 MB and the 32-bit address space beyond $00FFFFFF are not there (an access there is a bus error). The Sylvia and Olivia engines follow their specifications; neither has been compared dot by dot with other implementations yet.
+- The X68030 runs as an X68000 with a faster processor: the IPL ROM of the X68030, memory above 12 MB and the 32-bit address space beyond $00FFFFFF are not there (the high byte of an address is not looked at). The Sylvia and Olivia engines follow their specifications; neither has been compared dot by dot with other implementations yet.
 
 ## Development
 

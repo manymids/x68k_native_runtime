@@ -92,10 +92,11 @@ pub fn dos_calls() -> Vec<u32> {
     (0..0x100).filter(answered).collect()
 }
 
-/// The IOCS calls the runtime answers.
+/// The IOCS calls the runtime answers on an X68000, which is the machine that
+/// `describe` speaks of.
 pub fn iocs_calls() -> Vec<u32> {
     (0..0x100)
-        .filter(|call| xnr_abi::iocs_call(*call))
+        .filter(|call| xnr_abi::iocs_call_on(xnr_types::CpuModel::Mc68000, *call))
         .collect()
 }
 

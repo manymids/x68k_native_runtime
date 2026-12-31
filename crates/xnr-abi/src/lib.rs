@@ -197,7 +197,7 @@ pub fn p1_call(call: GatewayCall, d0: u32) -> bool {
 pub fn iocs_call(d0: u32) -> bool {
     matches!(
         d0 & 0xFF,
-        0x00..=0x09 | 0x0D..=0x30 | 0x36 | 0x3B | 0x40 | 0x41 | 0x44..=0x47 | 0x4A | 0x4E | 0x50..=0x60 | 0x62 | 0x64 | 0x66..=0x7D | 0x7F..=0x94 | 0xA0..=0xA5 | 0xAC..=0xCF | 0xD3..=0xD8 | 0xDF | 0xF5
+        0x00..=0x09 | 0x0D..=0x30 | 0x36 | 0x3B | 0x40 | 0x41 | 0x44..=0x47 | 0x4A | 0x4E | 0x50..=0x60 | 0x62 | 0x64 | 0x66..=0x7D | 0x7F..=0x94 | 0xA0..=0xA5 | 0xAC | 0xAE..=0xCF | 0xD3..=0xD8 | 0xDF | 0xF5
     )
 }
 
@@ -342,7 +342,7 @@ pub fn handle_m1<S: Service>(
     if !trap_is_entry(bus, target.entry) || !secondary_is_reference(bus, cpu, target) {
         return M1Step::Guest;
     }
-    if !iocs_call(cpu.regs().d[0]) {
+    if !iocs_call_on(cpu.model(), cpu.regs().d[0]) {
         return M1Step::Guest;
     }
     // The ROM dispatcher leaves with RTE, so the caller never sees the CCR of
@@ -383,7 +383,7 @@ pub fn arrive_m1<S: Service>(
     if at_dispatcher && !secondary_is_reference(bus, cpu, target) {
         return M1Arrival::Continue;
     }
-    if !iocs_call(cpu.regs().d[0]) {
+    if !iocs_call_on(cpu.model(), cpu.regs().d[0]) {
         return M1Arrival::Continue;
     }
     if at_dispatcher && changes_mode(Some(cpu.regs().d[0] as u16 & 0xFF)) {
@@ -446,7 +446,7 @@ pub fn m1_rom_call(bus: &mut RamBus, cpu: &M68kCpu, call: GatewayCall, target: M
     matches!(call, GatewayCall::Iocs)
         && trap_is_entry(bus, target.entry)
         && secondary_is_reference(bus, cpu, target)
-        && iocs_call(cpu.regs().d[0])
+        && iocs_call_on(cpu.model(), cpu.regs().d[0])
 }
 
 /// The guest changed TRAP #15, or changed the secondary of a call that has one.

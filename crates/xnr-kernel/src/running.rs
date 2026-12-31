@@ -250,6 +250,11 @@ impl<'a> Running<'a> {
         self.machine.cpu.pc().0 & 0x00FF_FFFF
     }
 
+    /// The clock of the processor in MHz.
+    pub fn clock_mhz(&self) -> u32 {
+        self.machine.bus.clock_mhz()
+    }
+
     pub fn regs(&self) -> GuestRegs {
         self.machine.cpu.regs()
     }

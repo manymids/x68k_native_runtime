@@ -5,9 +5,10 @@
 //! [`RamBus`], run inside the core.
 //!
 //! The core runs as the processor that [`CpuModel`] names. A wide model (68030,
-//! 68040) drives 32 address lines; this adapter answers a bus error for an
-//! access above `$00FFFFFF`, where the X68030 has no memory without a board.
-//! [`RamBus`] keeps its 24 lines for the host's own accesses. From the 68020 on
+//! 68040) has 32 address lines, but with no memory board this machine decodes
+//! 24 of them, as on the X68000: programs keep other things in the high byte of
+//! a pointer, and the vectors that nobody took have their number there.
+//! From the 68020 on
 //! an exception frame has a format word after the PC; [`M68kCpu::push_frame`]
 //! and [`M68kCpu::pop_frame`] write and read the frame of the model.
 
@@ -91,6 +92,7 @@ impl M68kCpu {
         core.set_cpu_type(core_type(model));
         // The 040 has its FPU inside; for a 68030 it is the MC68882.
         core.fpu_present = model.has_fpu();
+        core.address_mask = ADDRESS_LINES;
         Self { core, model }
     }
 
@@ -148,8 +150,7 @@ impl M68kCpu {
     }
 
     pub fn reset(&mut self, bus: &mut RamBus) {
-        let wide = self.model.is_wide();
-        self.core.reset(&mut CoreBus(bus, wide));
+        self.core.reset(&mut CoreBus(bus));
     }
 
     /// Caches that the guest asked to clear (CACR strobes, CINV, CPUSH) since
@@ -207,9 +208,8 @@ impl M68kCpu {
         // instruction. `step` checks at the end, which lets one more
         // instruction run after the timer has already expired.
         let mut instruction_cycles = None;
-        let wide = self.model.is_wide();
         let batch = self.core.run_for_cycles_with_boundary_hook(
-            &mut CoreBus(bus, wide),
+            &mut CoreBus(bus),
             1_000_000,
             |_cpu, _bus, event| {
                 if let CycleBoundaryEvent::Instruction { cycles } = event {
@@ -266,10 +266,10 @@ impl M68kCpu {
             return None;
         }
         let pc = self.core.pc;
-        if pc > 0x00FF_FFFF || pc & 1 != 0 {
+        if pc & 1 != 0 {
             return None;
         }
-        let opcode = bus.read_word(GuestAddr(pc)).ok()?;
+        let opcode = bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?;
         if opcode & 0xFF80 != 0xFF00 {
             return None;
         }
@@ -289,15 +289,15 @@ impl M68kCpu {
             return None;
         }
         let pc = self.core.pc;
-        if pc > 0x00FF_FFFF || pc & 1 != 0 {
+        if pc & 1 != 0 {
             return None;
         }
-        let opcode = bus.read_word(GuestAddr(pc)).ok()?;
+        let opcode = bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?;
         if opcode & 0xFFC0 != 0x40C0 {
             return None;
         }
         let (mode, reg) = ((opcode >> 3) & 7, usize::from(opcode & 7));
-        let word = |bus: &mut RamBus, at: u32| bus.read_word(GuestAddr(at)).ok();
+        let word = |bus: &mut RamBus, at: u32| bus.read_word(GuestAddr(at & ADDRESS_LINES)).ok();
         let mut next = pc.wrapping_add(2);
         let target = match mode {
             0 => None,
@@ -354,10 +354,10 @@ impl M68kCpu {
             }
             Some(at) => {
                 // A fault is left to the core, which takes the exception.
-                if at > 0x00FF_FFFF || at & 1 != 0 {
+                if at & 1 != 0 {
                     return None;
                 }
-                bus.write_word(GuestAddr(at), sr).ok()?;
+                bus.write_word(GuestAddr(at & ADDRESS_LINES), sr).ok()?;
                 match mode {
                     3 => self.core.set_a(reg, at.wrapping_add(2)),
                     4 => self.core.set_a(reg, at),
@@ -426,25 +426,20 @@ impl M68kCpu {
 
     /// Unrecognized F-line. Rewinds to the opcode and takes vector 11.
     pub fn take_fline_exception(&mut self, bus: &mut RamBus) -> i32 {
-        let wide = self.model.is_wide();
-        self.core.take_fline_exception(&mut CoreBus(bus, wide))
+        self.core.take_fline_exception(&mut CoreBus(bus))
     }
 
     /// TRAP #n after `step` stopped in front of it. The core refills the prefetch.
     pub fn take_trap(&mut self, bus: &mut RamBus, number: u8) -> i32 {
-        let wide = self.model.is_wide();
-        self.core
-            .take_trap_exception(&mut CoreBus(bus, wide), number)
+        self.core.take_trap_exception(&mut CoreBus(bus), number)
     }
 
     pub fn take_aline_exception(&mut self, bus: &mut RamBus) -> i32 {
-        let wide = self.model.is_wide();
-        self.core.take_aline_exception(&mut CoreBus(bus, wide))
+        self.core.take_aline_exception(&mut CoreBus(bus))
     }
 
     pub fn take_illegal_exception(&mut self, bus: &mut RamBus) -> i32 {
-        let wide = self.model.is_wide();
-        self.core.take_illegal_exception(&mut CoreBus(bus, wide))
+        self.core.take_illegal_exception(&mut CoreBus(bus))
     }
 
     pub fn address_mask(&self) -> u32 {
@@ -467,6 +462,7 @@ impl Keep for M68kCpu {
         }
         self.core = core;
         self.core.fpu_present = self.model.has_fpu();
+        self.core.address_mask = ADDRESS_LINES;
         Ok(())
     }
 
@@ -489,6 +485,9 @@ fn fline(opcode: u16) -> GatewayCall {
         _ => GatewayCall::Fline { opcode },
     }
 }
+
+/// The address lines that this machine decodes.
+const ADDRESS_LINES: u32 = 0x00FF_FFFF;
 
 /// CACR of the 68030: enable instruction cache, clear it, enable data cache,
 /// clear it.
@@ -516,22 +515,8 @@ fn frame_bytes(model: CpuModel, format: u16) -> Option<u32> {
     })
 }
 
-/// The bus as the core sees it. With 32 address lines, what lies above the
-/// 16 MiB of the X68000 map is a bus error.
-struct CoreBus<'a>(&'a mut RamBus, bool);
-
-impl CoreBus<'_> {
-    fn reach(&mut self, address: u32) -> Result<(), BusFault> {
-        if self.1 && address > 0x00FF_FFFF {
-            self.0.note_fault(address);
-            return Err(BusFault {
-                kind: BusFaultKind::BusError,
-                address,
-            });
-        }
-        Ok(())
-    }
-}
+/// The bus as the core sees it.
+struct CoreBus<'a>(&'a mut RamBus);
 
 fn noted(bus: &mut RamBus, err: BusError) -> BusFault {
     bus.note_fault(err.address.0);
@@ -584,42 +569,36 @@ impl AddressBus for CoreBus<'_> {
     }
 
     fn try_read_byte(&mut self, address: u32) -> Result<u8, BusFault> {
-        self.reach(address)?;
         self.0
             .read_byte(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_word(&mut self, address: u32) -> Result<u16, BusFault> {
-        self.reach(address)?;
         self.0
             .read_word(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_long(&mut self, address: u32) -> Result<u32, BusFault> {
-        self.reach(address)?;
         self.0
             .read_long(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_byte(&mut self, address: u32, value: u8) -> Result<(), BusFault> {
-        self.reach(address)?;
         self.0
             .write_byte(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_word(&mut self, address: u32, value: u16) -> Result<(), BusFault> {
-        self.reach(address)?;
         self.0
             .write_word(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_long(&mut self, address: u32, value: u32) -> Result<(), BusFault> {
-        self.reach(address)?;
         self.0
             .write_long(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
@@ -977,32 +956,42 @@ mod tests {
     ];
 
     #[test]
-    fn a_wide_model_has_32_address_lines() {
+    fn a_wide_model_decodes_24_address_lines() {
         for model in WIDE {
-            assert_eq!(M68kCpu::with_model(model).address_mask(), 0xFFFF_FFFF);
+            assert_eq!(M68kCpu::with_model(model).address_mask(), 0x00FF_FFFF);
             assert_eq!(M68kCpu::with_model(model).frame_len(), 8);
         }
         assert_eq!(M68kCpu::new().frame_len(), 6);
     }
 
     #[test]
-    fn above_16_mib_a_wide_model_takes_the_bus_error() {
-        // MOVE.B $01000000.L, D0: on the 68000 it is $000000.
+    fn the_high_byte_of_an_address_is_not_looked_at() {
+        // MOVE.B $24000500.L, D0 is $000500, as on the 68000.
         for model in WIDE {
-            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x1039, 0x0100, 0x0000]);
-            bus.write_long(GuestAddr(8), 0x3000).unwrap();
-            cpu.set_sr(0x2700);
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x1039, 0x2400, 0x0500]);
+            bus.write_word(GuestAddr(0x500), 0x5A00).unwrap();
             let exit = cpu.step(&mut bus);
             assert!(
                 matches!(exit, RunExit::Stepped { .. }),
                 "{model:?} {exit:?}"
             );
-            assert_eq!(cpu.pc(), GuestAddr(0x3000), "{model:?}");
+            assert_eq!(cpu.pc(), GuestAddr(0x0406), "{model:?}");
+            assert_eq!(cpu.regs().d[0] & 0xFF, 0x5A, "{model:?}");
         }
-        let (mut cpu, mut bus) = boot(0x400, &[0x1039, 0x0100, 0x0000]);
-        bus.write_long(GuestAddr(8), 0x3000).unwrap();
-        assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
-        assert_eq!(cpu.pc(), GuestAddr(0x0406));
+    }
+
+    #[test]
+    fn a_dos_call_is_taken_through_a_pc_with_a_high_byte() {
+        for model in WIDE {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0xFF00]);
+            cpu.set_pc(GuestAddr(0x2400_0400));
+            cpu.set_sr(0x0000);
+            assert_eq!(
+                cpu.step(&mut bus),
+                RunExit::Gateway(GatewayCall::Dos { opcode: 0xFF00 }),
+                "{model:?}"
+            );
+        }
     }
 
     /// FMOVE.L #2,FP0; FADD.L #3,FP0; FMOVE.L FP0,D0.

@@ -783,7 +783,7 @@ impl<'a> Machine<'a> {
             "server": format!("xnr {}", env!("CARGO_PKG_VERSION")),
             "program": self.line,
             "elapsed_cycles": self.running.elapsed(),
-            "clock_hz": 10_000_000,
+            "clock_hz": u64::from(self.running.clock_mhz()) * 1_000_000,
             "ram_bytes": self.running.ram_len(),
             "width": width,
             "height": height,
