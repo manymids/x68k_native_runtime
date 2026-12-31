@@ -99,8 +99,9 @@ fn joystick_switch(name: &str) -> Option<u8> {
         "down" => 0x02,
         "left" => 0x04,
         "right" => 0x08,
-        "a" => 0x40,
-        "b" => 0x20,
+        // Trigger A is bit 5 (JS6) and trigger B bit 6 (JS7) of the 8255.
+        "a" => 0x20,
+        "b" => 0x40,
         _ => return None,
     })
 }
@@ -145,7 +146,7 @@ mod tests {
                 InputEvent::Buttons(1),
                 InputEvent::Buttons(3),
                 InputEvent::Buttons(2),
-                InputEvent::Joystick(1, 0x21),
+                InputEvent::Joystick(1, 0x41),
                 InputEvent::Joystick(0, 0),
             ])
         );
