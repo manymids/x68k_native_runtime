@@ -248,6 +248,13 @@ impl M68kCpu {
             CycleBatchExit::Breakpoint { bp_num } => RunExit::Breakpoint { number: bp_num },
             CycleBatchExit::IllegalInstruction { opcode } => RunExit::Illegal { opcode },
         };
+        // The waits of the bus are cycles of the instruction too.
+        let exit = match exit {
+            RunExit::Stepped { cycles } => RunExit::Stepped {
+                cycles: cycles + bus.take_waits(),
+            },
+            other => other,
+        };
         if let RunExit::Stepped { cycles } = exit {
             bus.advance_mfp(cycles);
         }
@@ -569,36 +576,42 @@ impl AddressBus for CoreBus<'_> {
     }
 
     fn try_read_byte(&mut self, address: u32) -> Result<u8, BusFault> {
+        self.0.wait_for(GuestAddr(address), 1);
         self.0
             .read_byte(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_word(&mut self, address: u32) -> Result<u16, BusFault> {
+        self.0.wait_for(GuestAddr(address), 1);
         self.0
             .read_word(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_read_long(&mut self, address: u32) -> Result<u32, BusFault> {
+        self.0.wait_for(GuestAddr(address), 2);
         self.0
             .read_long(GuestAddr(address))
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_byte(&mut self, address: u32, value: u8) -> Result<(), BusFault> {
+        self.0.wait_for(GuestAddr(address), 1);
         self.0
             .write_byte(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_word(&mut self, address: u32, value: u16) -> Result<(), BusFault> {
+        self.0.wait_for(GuestAddr(address), 1);
         self.0
             .write_word(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
     }
 
     fn try_write_long(&mut self, address: u32, value: u32) -> Result<(), BusFault> {
+        self.0.wait_for(GuestAddr(address), 2);
         self.0
             .write_long(GuestAddr(address), value)
             .map_err(|err| noted(self.0, err))
@@ -647,6 +660,47 @@ mod tests {
         cpu.set_pc(GuestAddr(0x5000));
         assert!(matches!(cpu.step(&mut bus), RunExit::Stepped { .. }));
         assert_eq!(cpu.pc(), GuestAddr(0x5002));
+    }
+
+    /// Cycles of `iterations` of a loop at `$400` that ends where it began.
+    fn loop_cycles(words: &[u16], waits: bool, model: CpuModel, iterations: u32) -> i32 {
+        let mut bus = RamBus::new(0x1_0000, xnr_types::AddressMask::MC68000);
+        bus.set_cpu_model(model);
+        bus.set_bus_waits(waits);
+        bus.write_long(GuestAddr(0), 0x0000_8000).unwrap();
+        bus.write_long(GuestAddr(4), 0x400).unwrap();
+        for (i, word) in words.iter().enumerate() {
+            bus.write_word(GuestAddr(0x400 + (i as u32) * 2), *word)
+                .unwrap();
+        }
+        let mut cpu = M68kCpu::with_model(model);
+        cpu.reset(&mut bus);
+        let (mut cycles, mut rounds) = (0, 0);
+        while rounds < iterations {
+            if let RunExit::Stepped { cycles: these } = cpu.step(&mut bus) {
+                cycles += these;
+            }
+            if cpu.pc() == GuestAddr(0x400) {
+                rounds += 1;
+            }
+        }
+        cycles
+    }
+
+    /// Every access of a 68000 to the DRAM waits 1/8 of a cycle for its
+    /// refresh, as in XEiJ: `ADDQ.L #1,D1 ; BRA.S` is 8 + 10 cycles and 3
+    /// accesses, and in XEiJ 0.26.10.08 it runs 18.375 cycles a round.
+    #[test]
+    fn a_68000_waits_for_the_refresh_of_the_dram() {
+        let bra_s = [0x5281, 0x60FC];
+        assert_eq!(loop_cycles(&bra_s, true, CpuModel::Mc68000, 8), 147);
+        assert_eq!(loop_cycles(&bra_s, false, CpuModel::Mc68000, 8), 144);
+        // MOVE.L (A0),D0 reads two words more.
+        let move_l = [0x2010, 0x5281, 0x60FA];
+        assert_eq!(loop_cycles(&move_l, true, CpuModel::Mc68000, 8), 246);
+        // A 68030 here has no waits.
+        let with = loop_cycles(&bra_s, true, CpuModel::Mc68030, 8);
+        assert_eq!(with, loop_cycles(&bra_s, false, CpuModel::Mc68030, 8));
     }
 
     #[test]

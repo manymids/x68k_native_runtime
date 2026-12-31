@@ -2724,6 +2724,9 @@ mod tests {
     /// oracle has another one: 550a668176e18e47c76c85bd5a8fc571801fe3c1671b467bc860206ae408adb7.
     /// Whether a block at the limited rate is over before the program continues it
     /// depends on when the DMA controller has its turn, which no document says.
+    /// The waits of the bus make the program slower, and that changes the
+    /// table: without them it is
+    /// 979088bda5e9aeac2b01dbbe2fd65c027665d1ee775a40afe819281fe4436109.
     #[test]
     fn the_devices_follow_their_documents() {
         let file = include_bytes!("../../../tests/guest/hardware/devices.x");
@@ -2731,7 +2734,7 @@ mod tests {
         assert_eq!(left, 0);
         assert_eq!(
             xnr_iocs::sha256_hex(&table),
-            "979088bda5e9aeac2b01dbbe2fd65c027665d1ee775a40afe819281fe4436109"
+            "df852d150f09a58de849c7f7e1edd1d3e5b55c52b450a21648da4d6a8aacf75e"
         );
     }
 

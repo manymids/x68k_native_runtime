@@ -57,7 +57,7 @@ use xnr_types::Pace;
 
 use crate::shell::{prepare, refuse, why, TO_PLAY};
 
-pub const USAGE: &str = "usage: xnr play [--fast] [--sound] [--midi] [--state FILE] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--mount B=PATH[:ro|:rw]] [--memory 1-12] [--clock 10-100] [--time-policy accelerated|fidelity] [--trace FILE] --drive FOLDER|IMAGE [--writable] [--cgrom PATH | --font compat|minimal] NAME [ARGUMENTS]";
+pub const USAGE: &str = "usage: xnr play [--fast] [--sound] [--midi] [--state FILE] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--mount B=PATH[:ro|:rw]] [--memory 1-12] [--clock 10-100] [--no-bus-wait] [--time-policy accelerated|fidelity] [--trace FILE] --drive FOLDER|IMAGE [--writable] [--cgrom PATH | --font compat|minimal] NAME [ARGUMENTS]";
 
 /// What comes from standard input.
 #[derive(Clone)]
@@ -445,7 +445,8 @@ pub fn play_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--state" => first = args.next().map(PathBuf::from),
             "--path" => path = args.next(),
             "--before" => before.extend(args.next()),
-            // The other options are read later, and this one may stand among these.
+            // The other options are read later, and these may stand among them.
+            "--no-bus-wait" => rest.push(flag),
             "--memory" | "--clock" | "--cpu" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()))
             }

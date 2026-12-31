@@ -1302,7 +1302,8 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--allow-write" => rules.write = true,
             "--path" => path = args.next(),
             "--before" => before.extend(args.next()),
-            // The other options are read later, and this one may stand among these.
+            // The other options are read later, and these may stand among them.
+            "--no-bus-wait" => rest.push(flag),
             "--memory" | "--clock" | "--cpu" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()))
             }
