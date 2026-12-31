@@ -373,6 +373,31 @@ fn the_time_of_the_host_is_there_when_it_is_wanted() {
 }
 
 #[test]
+fn a_read_takes_the_time_of_the_bytes_that_it_read() {
+    let place = Place::new("read");
+    fs::write(place.0.join("a/D.TXT"), [7u8; 16]).unwrap();
+    // _OPEN "D.TXT" ; _READ of 64 KiB into the end of the program, which
+    // gets the 16 bytes that the file has.
+    let code = Code::default()
+        .put(&[0x3F3C, 0])
+        .to(PEA, "name")
+        .put(&[0xFF3D, 0x5C8F])
+        .put(&[0x2F3C, 1, 0])
+        .to(PEA, "buffer")
+        .put(&[0x3F00, 0xFF3F, 0x4FEF, 10]);
+    let code = exit(code, 0).at("name").text("D.TXT").at("buffer");
+    place.program("READ.X", &code);
+    let (_, lines) = place.traced("r.jsonl", &["--time-policy", "fidelity"], "READ.X");
+    let read = calls(&lines)
+        .into_iter()
+        .find(|line| line["id"] == "FF3F")
+        .unwrap();
+    assert_eq!(read["d0"], "00000010");
+    // 5,400 cycles and 21.5 a byte, on M0, which gives 2 % more.
+    assert_eq!(read["cost_cycles"], (5_400 + 43 * 16 / 2) * 51 / 50);
+}
+
+#[test]
 fn a_file_that_is_there_and_wrong_options_are_refused() {
     let place = Place::new("refused");
     place.program("GOOD.X", &exit(Code::default(), 0));

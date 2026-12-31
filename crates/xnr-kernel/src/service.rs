@@ -518,7 +518,19 @@ impl P1Service {
                 hook::super_jsr(cpu, bus, entry.sp)?;
                 Some(ServiceOutcome::Return { cost: 0 })
             }
-            GatewayCall::Dos { opcode } => self.file_call(opcode, cpu, bus, entry),
+            GatewayCall::Dos { opcode } => {
+                let outcome = self.file_call(opcode, cpu, bus, entry);
+                // `_READ` takes the time of the bytes that it read, not of
+                // those that it was asked for: a program may ask for far more
+                // than the file has.
+                if opcode == 0xFF3F && self.policy == TimePolicy::Fidelity && !self.awaits_transfer
+                {
+                    if let Some(read) = i32::try_from(cpu.regs().d[0]).ok().filter(|n| *n >= 0) {
+                        self.cost = cost::transfer(read as u64);
+                    }
+                }
+                outcome
+            }
             GatewayCall::Iocs => match entry.iocs_function {
                 Some(0x16) => self.fntadr(cpu, bus),
                 Some(0x20) => self.b_putc(cpu, bus),
