@@ -707,6 +707,12 @@ impl Actor {
         if !self.unshown || self.client.is_none() || !self.shared.stage.is_watched() {
             return;
         }
+        // An ARCL server sends no pictures as a worker does; the page shows what
+        // vm.screen.capture gives.
+        if self.client.as_ref().is_some_and(VmClient::is_arcl) {
+            self.unshown = false;
+            return;
+        }
         let nobody = system_caller();
         // What a service has just done in a play is heard as well.
         let sound = self.play.is_some();
@@ -1198,7 +1204,7 @@ impl Actor {
             return Err(format!("vm `{}` is gone", setup.spec.vm_id));
         }
         // That of software has its disks since it was made.
-        if setup.spec.software.is_none() {
+        if setup.spec.software.is_none() && setup.spec.arcl().is_none() {
             fs::create_dir_all(&setup.drives.a).map_err(|e| format!("create vm work_dir: {e}"))?;
         }
         let log = OpenOptions::new()
@@ -1206,6 +1212,16 @@ impl Actor {
             .append(true)
             .open(&setup.log_file)
             .map_err(|e| format!("open the log of the worker: {e}"))?;
+        if let Some(backend) = setup.spec.arcl() {
+            return VmClient::spawn_arcl(
+                &setup.spec,
+                backend,
+                &setup.drives.a,
+                &setup.out_dir,
+                setup.call_seconds,
+                log,
+            );
+        }
         VmClient::spawn(
             &setup.xnr_exe,
             &setup.spec,

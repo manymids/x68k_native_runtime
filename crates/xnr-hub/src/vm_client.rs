@@ -1,4 +1,6 @@
-//! Client managing one `xnr worker` child process over JSON-RPC 2.0 stdio.
+//! Client managing one child process behind a VM over JSON-RPC 2.0 stdio: an
+//! `xnr worker`, or an ARCL v0.6 MCP server ([`crate::arcl`]), which is told
+//! the same methods as a worker and answers as one would.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -10,7 +12,9 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use xnr_platform::VmSpec;
+use xnr_platform::{VmBackend, VmSpec};
+
+use crate::arcl::Arcl;
 use xnr_sandbox::{SandboxJob, SandboxLimits};
 
 /// The longest that a worker may be silent while it works on a request. The hub
@@ -49,15 +53,16 @@ struct Line {
 /// No picture is larger.
 const MOST_BYTES: u64 = 16 << 20;
 
-/// The next line, or `None` at the end or when it makes no sense.
-fn read_line(from: &mut impl BufRead) -> Option<Line> {
+/// The next line, or `None` at the end or when it makes no sense. Only a
+/// worker sends bytes after a line.
+fn read_line(from: &mut impl BufRead, bodies: bool) -> Option<Line> {
     let mut text = String::new();
     if from.read_line(&mut text).ok()? == 0 {
         return None;
     }
     let mut body = Vec::new();
     // Hardly any answer has bytes after it, so not each is read twice.
-    if text.contains("\"body_bytes\"") {
+    if bodies && text.contains("\"body_bytes\"") {
         let answer: Value = serde_json::from_str(&text).unwrap_or_default();
         let length = answer["result"]["body_bytes"].as_u64().unwrap_or(0);
         if length > MOST_BYTES {
@@ -72,13 +77,20 @@ fn read_line(from: &mut impl BufRead) -> Option<Line> {
 pub struct VmClient {
     _job: SandboxJob,
     child: Child,
-    stdin: ChildStdin,
+    /// `None` once it was told to end.
+    stdin: Option<ChildStdin>,
     lines: Receiver<Line>,
     /// What came after the line of the last answer.
     body: Vec<u8>,
     next_id: u64,
     silence: Duration,
+    /// Set when the child is an ARCL server, which the methods of a worker are
+    /// translated for.
+    arcl: Option<Box<Arcl>>,
 }
+
+/// What a JSON-RPC request came to: its `result`, or its `error` (code, message).
+pub type Rpc = Result<Value, (i64, String)>;
 
 impl VmClient {
     pub fn spawn(
@@ -136,10 +148,58 @@ impl VmClient {
 
         // Straight to a file: a pipe that nobody reads stops who writes to it.
         cmd.stderr(Stdio::from(log));
-        Self::start(cmd, SILENCE).map_err(|e| format!("failed to start {}: {e}", xnr_exe.display()))
+        Self::start(cmd, SILENCE, true)
+            .map_err(|e| format!("failed to start {}: {e}", xnr_exe.display()))
     }
 
-    fn start(mut cmd: Command, silence: Duration) -> Result<Self, String> {
+    /// Starts the ARCL server of a VM whose backend is `arcl`, and greets it.
+    /// `work` is the VM's work folder, `out` its folder of snapshots.
+    pub fn spawn_arcl(
+        spec: &VmSpec,
+        backend: &VmBackend,
+        work: &Path,
+        out: &Path,
+        call_seconds: u64,
+        log: File,
+    ) -> Result<Self, String> {
+        fs::create_dir_all(out).map_err(|e| format!("create vm out_dir: {e}"))?;
+        fs::create_dir_all(work).map_err(|e| format!("create vm work_dir: {e}"))?;
+        let fill = |text: &str| {
+            text.replace("{work}", &work.to_string_lossy())
+                .replace("{out}", &out.to_string_lossy())
+                .replace("{vm}", spec.vm_id.as_str())
+        };
+        let (program, args) = backend
+            .command
+            .split_first()
+            .ok_or("the arcl backend has no command")?;
+        let cwd = match &backend.cwd {
+            Some(cwd) => work.join(fill(cwd)),
+            None => work.to_path_buf(),
+        };
+        let mut cmd = Command::new(fill(program));
+        cmd.args(args.iter().map(|arg| fill(arg))).current_dir(&cwd);
+        for (name, value) in &backend.env {
+            cmd.env(name, fill(value));
+        }
+        cmd.stderr(Stdio::from(log));
+        let mut client = Self::start(cmd, SILENCE, false)
+            .map_err(|e| format!("failed to start the ARCL server `{program}`: {e}"))?;
+        let arcl = Arcl::connect(&mut client, spec, out, call_seconds).map_err(|e| match e {
+            CallError::Refused(why) | CallError::Lost(why) => {
+                format!("the ARCL server `{program}` of vm `{}`: {why}", spec.vm_id)
+            }
+        })?;
+        client.arcl = Some(Box::new(arcl));
+        Ok(client)
+    }
+
+    /// Whether the child is an ARCL server.
+    pub fn is_arcl(&self) -> bool {
+        self.arcl.is_some()
+    }
+
+    fn start(mut cmd: Command, silence: Duration, bodies: bool) -> Result<Self, String> {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let job = SandboxJob::new(SandboxLimits {
@@ -164,7 +224,7 @@ impl VmClient {
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
             let mut stdout = BufReader::new(stdout);
-            while let Some(line) = read_line(&mut stdout) {
+            while let Some(line) = read_line(&mut stdout, bodies) {
                 if sender.send(line).is_err() {
                     break;
                 }
@@ -174,18 +234,63 @@ impl VmClient {
         Ok(Self {
             _job: job,
             child,
-            stdin,
+            stdin: Some(stdin),
             lines,
             body: Vec::new(),
             next_id: 0,
             silence,
+            arcl: None,
         })
     }
 
     fn send(&mut self, message: &Value) -> Result<(), CallError> {
-        writeln!(self.stdin, "{message}")
-            .and_then(|()| self.stdin.flush())
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| CallError::Lost("the worker was told to end".into()))?;
+        writeln!(stdin, "{message}")
+            .and_then(|()| stdin.flush())
             .map_err(|e| CallError::Lost(format!("the worker takes no requests: {e}")))
+    }
+
+    /// A JSON-RPC notification, which gets no answer.
+    pub(crate) fn notify(&mut self, method: &str, params: Value) -> Result<(), CallError> {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    /// A JSON-RPC request and its answer. Lines of the child that answer
+    /// nothing of this (its notifications, late answers) are passed over.
+    pub(crate) fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        silence: Duration,
+    ) -> Result<Rpc, CallError> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        loop {
+            let line = self.line(silence)?;
+            let Ok(answer) = serde_json::from_str::<Value>(&line.text) else {
+                return Err(CallError::Lost(
+                    "the server sent a line that is no JSON".into(),
+                ));
+            };
+            if answer["id"] != json!(id) {
+                continue;
+            }
+            if let Some(error) = answer.get("error").filter(|error| !error.is_null()) {
+                let code = error["code"].as_i64().unwrap_or(0);
+                let message = error["message"].as_str().unwrap_or("error").to_string();
+                return Ok(Err((code, message)));
+            }
+            return Ok(Ok(answer["result"].clone()));
+        }
+    }
+
+    /// What is to come after the answer, as a worker sends it.
+    pub(crate) fn set_body(&mut self, body: Vec<u8>) {
+        self.body = body;
     }
 
     fn line(&mut self, silence: Duration) -> Result<Line, CallError> {
@@ -213,6 +318,17 @@ impl VmClient {
     where
         F: FnMut(&str, Value) -> Result<Value, String>,
     {
+        if let Some(mut arcl) = self.arcl.take() {
+            self.body.clear();
+            let result = arcl.call(self, method, params);
+            self.arcl = Some(arcl);
+            return result;
+        }
+        if method == "vm.arcl.call" {
+            return Err(CallError::Refused(
+                "vm.arcl.call is for VMs whose backend is arcl; this one is an xnr worker".into(),
+            ));
+        }
         self.next_id += 1;
         let id = self.next_id;
         let req = json!({
@@ -264,6 +380,17 @@ impl VmClient {
     }
 
     pub fn shutdown(mut self) {
+        if self.arcl.is_some() {
+            // An ARCL server ends at the end of its input (ARCL 12.13).
+            drop(self.stdin.take());
+            for _ in 0..10 {
+                if !matches!(self.child.try_wait(), Ok(None)) {
+                    return;
+                }
+                thread::sleep(TICK);
+            }
+            return;
+        }
         // It ends by itself at the end of its input, but must not take long.
         let bye = json!({"jsonrpc": "2.0", "id": 0, "method": "worker.shutdown", "params": {}});
         if self.send(&bye).is_ok() {
@@ -311,7 +438,7 @@ mod tests {
             cat
         };
         silent.stderr(Stdio::null());
-        let mut client = VmClient::start(silent, Duration::from_millis(300)).unwrap();
+        let mut client = VmClient::start(silent, Duration::from_millis(300), true).unwrap();
         let began = std::time::Instant::now();
         let result = client.call_with_xnrsvc("worker.ping", json!({}), |_, _| Ok(json!({})));
         assert!(matches!(result, Err(CallError::Lost(why)) if why.contains("does not answer")));

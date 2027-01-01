@@ -339,7 +339,8 @@ pub(crate) fn told<S: Watched>(
         watch.waits.remove(known);
     }
     call.after = cpu.regs();
-    call.cycles = bus.elapsed() - call.at;
+    // A state that was loaded while the call waited can be of an earlier time.
+    call.cycles = bus.elapsed().saturating_sub(call.at);
     call.cost = cost;
     let on = cpu.pc().0 & 0x00FF_FFFF;
     let left = matches!(answer, Answer::Done | Answer::Guest) && on != asked.next;

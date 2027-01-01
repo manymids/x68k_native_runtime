@@ -105,14 +105,29 @@ impl Client {
         assert_eq!(result["content"][0]["text"], said.to_string());
         assert_eq!(said["machine"], "x68k");
         assert!(said["frame"].is_u64() && said["state"].is_string());
+        assert_eq!(said["running"], said["state"] == "running");
         said
     }
 
-    /// Why it did not.
+    /// Why it did not: the message of its error, which has the fields of
+    /// every answer too.
     fn refused(&mut self, name: &str, arguments: Value) -> String {
-        let result = self.whole(name, arguments);
+        self.failure(name, arguments)["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// The error of a tool that did not do what it was asked (ARCL v0.6 12.1).
+    fn failure(&mut self, name: &str, arguments: Value) -> Value {
+        let mut result = self.whole(name, arguments);
         assert_eq!(result["isError"], true, "{name}: {result}");
-        result["content"][0]["text"].as_str().unwrap().to_string()
+        let said = result["structuredContent"].take();
+        assert_eq!(result["content"][0]["text"], said.to_string());
+        assert_eq!(said["machine"], "x68k");
+        assert!(said["frame"].is_u64() && said["running"].is_boolean());
+        assert!(said["error"]["code"].is_string(), "{said}");
+        said["error"].clone()
     }
 
     fn run(&mut self, frames: u64) {
@@ -254,26 +269,30 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
     };
     let mut all = place.client(&["--allow-write"], "KEYS.X");
     let known = names(&mut all);
-    assert_eq!(known.len(), 25);
+    assert_eq!(known.len(), 27);
     for name in &known {
-        let result = all.whole(name, json!({"no such": 1}));
-        let text = result["content"][0]["text"].as_str().unwrap();
+        let error = all.failure(name, json!({"no such": 1}));
+        let text = error["message"].as_str().unwrap();
         assert!(
             text.contains("is missing") || text.contains("no argument"),
             "{text}"
         );
+        assert_eq!(error["code"], "bad_argument");
         // And with nothing: done, or something is missing.
         let result = all.whole(name, json!({}));
         let text = result["content"][0]["text"].as_str().unwrap();
         assert!(
-            result["isError"].is_null() || text.contains("is missing"),
+            result["isError"].is_null()
+                || text.contains("is missing")
+                || text.contains("either")
+                || text.contains("at least one"),
             "{text}"
         );
     }
     let mut plain = place.client(&[], "KEYS.X");
     let without: Vec<_> = known
         .iter()
-        .filter(|name| *name != "arcl_write_mem")
+        .filter(|name| !name.starts_with("arcl_write_"))
         .collect();
     assert_eq!(names(&mut plain).iter().collect::<Vec<_>>(), without);
     let write = json!({"name": "arcl_write_mem", "arguments": {"address": 0, "data": "00"}});
@@ -294,11 +313,55 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
         .refused("arcl_input_macro", steps)
         .contains("does not offer"));
 
+    // A wrong type is a mistake of the protocol (12.1).
+    for (tool, arguments) in [
+        ("arcl_run", json!({"frames": 1.5})),
+        ("arcl_run", json!({"frames": true})),
+        ("arcl_run", json!({"frames": "5"})),
+        ("arcl_read_mem", json!({"address": true})),
+        ("arcl_key", json!({"key": 1, "action": "tap"})),
+    ] {
+        let call = json!({"name": tool, "arguments": arguments});
+        assert_eq!(plain.ask("tools/call", call)["error"]["code"], -32602);
+    }
+    for (tool, arguments, code) in [
+        ("arcl_run", json!({"frames": 0}), "bad_argument"),
+        ("arcl_run", json!({"frames": -1}), "bad_argument"),
+        (
+            "arcl_key",
+            json!({"key": "nokey", "action": "press"}),
+            "unknown_key",
+        ),
+        ("arcl_read_mem", json!({"address": "30000"}), "bad_argument"),
+        ("arcl_read_mem", json!({"address": "0x"}), "bad_argument"),
+        ("arcl_save_state", json!({"slot": "a"}), "path_denied"),
+        (
+            "arcl_save_state",
+            json!({"slot": "a", "path": "b"}),
+            "bad_argument",
+        ),
+        (
+            "arcl_breakpoint",
+            json!({"action": "add", "type": "read", "address": "0xffffff", "length": 2}),
+            "bad_argument",
+        ),
+    ] {
+        assert_eq!(plain.failure(tool, arguments)["code"], code);
+    }
+    // Hex is 0x, $ or h; the answer gives 0x.
+    for address in [
+        json!(0x1000),
+        json!("0x1000"),
+        json!("$1000"),
+        json!("1000h"),
+        json!("1000H"),
+    ] {
+        let said = plain.tool("arcl_read_mem", json!({"address": address, "length": 1}));
+        assert_eq!(said["address"], "0x1000");
+    }
     for (tool, arguments) in [
         ("arcl_run", json!({"frames": 0})),
         ("arcl_run", json!({"frames": 36001})),
-        ("arcl_run", json!({"frames": 1.5})),
-        ("arcl_run", json!({"frames": true})),
         ("arcl_run", json!({"text_match": ""})),
         ("arcl_key", json!({"key": "a", "action": "hit"})),
         ("arcl_key", json!({"key": "nokey", "action": "press"})),
@@ -336,11 +399,15 @@ fn a_program_is_typed_to_read_and_started_again() {
         .unwrap()
         .starts_with("ready 漢字 ｱ\n"));
     assert_eq!(screen["rows"], 32);
+    assert_eq!(screen["lines"][0], "ready 漢字 ｱ");
+    // Only what comes after the call is matched (12.3).
+    let again = client.tool("arcl_run", json!({"frames": 5, "text_match": "ready"}));
+    assert_eq!(again["stop_reason"], "frames");
 
     let typed = client.tool("arcl_type", json!({"text": "aB"}));
     assert_eq!(
-        (&typed["chars_typed"], &typed["frames_used"]),
-        (&json!(2), &json!(6))
+        (&typed["typed"], &typed["dropped"], &typed["frames_used"]),
+        (&json!(2), &json!(0), &json!(6))
     );
     client.run(3);
     assert_eq!(client.memory(&key, 4), "00000042");
@@ -348,7 +415,10 @@ fn a_program_is_typed_to_read_and_started_again() {
         "arcl_key",
         json!({"key": "f", "action": "tap", "frames": 4}),
     );
-    assert_eq!(tapped["frames_used"], 5);
+    assert_eq!(
+        (&tapped["frames_used"], &tapped["stop_reason"]),
+        (&json!(4), &json!("frames"))
+    );
     client.run(3);
     assert_eq!(client.memory(&key, 4), "00000066");
 
@@ -357,12 +427,19 @@ fn a_program_is_typed_to_read_and_started_again() {
     assert_eq!(result["isError"], true);
     let done = &result["structuredContent"];
     assert_eq!(
-        (&done["state"], &done["exit_code"]),
-        (&json!("ended"), &json!(7))
+        (&done["state"], &done["ended"], &done["exit_code"]),
+        (&json!("paused"), &json!(true), &json!(7))
     );
-    assert_eq!(done["stop_reason"], "ended");
-    assert!(done["chars_typed"].as_u64().unwrap() < 4);
+    assert_eq!(
+        (&done["stop_reason"], &done["stop_cause"]),
+        (&json!("stopped"), &json!("ended"))
+    );
+    assert_eq!(done["error"]["code"], "ended");
+    let typed = done["typed"].as_u64().unwrap();
+    assert!(typed < 4);
+    assert_eq!(done["dropped"].as_u64().unwrap(), 4 - typed);
     assert!(client.refused("arcl_run", json!({})).contains("arcl_reset"));
+    assert_eq!(client.failure("arcl_run", json!({}))["code"], "ended");
     assert!(client
         .refused("arcl_step", json!({}))
         .contains("arcl_reset"));
@@ -378,10 +455,7 @@ fn a_program_is_typed_to_read_and_started_again() {
     assert_eq!(client.tool("arcl_run", ready)["stop_reason"], "text_match");
     // And as the last of what is typed the end is no failure.
     let last = client.tool("arcl_type", json!({"text": "q"}));
-    assert_eq!(
-        (&last["chars_typed"], &last["state"]),
-        (&json!(1), &json!("ended"))
-    );
+    assert_eq!((&last["typed"], &last["ended"]), (&json!(1), &json!(true)));
 }
 
 #[test]
@@ -427,7 +501,7 @@ fn the_same_calls_have_the_same_answers_and_are_what_a_script_does() {
         "arcl_key",
         json!({"key": "a", "action": "tap", "frames": 4}),
     );
-    client.run(29);
+    client.run(30);
     for (name, at, length) in [("work", "800", 0x500), ("text", "e00000", 0x1_0000)] {
         let file = fs::read(place.0.join(format!("out/end-{name}.bin"))).unwrap();
         let hex: String = file[..length]
@@ -451,17 +525,22 @@ fn a_run_stops_at_an_instruction_and_at_a_change() {
     let (keeps, key) = (at("keeps"), at("key"));
     let add = |kind: &str, address: &str| json!({"action": "add", "type": kind, "address": address, "length": if kind == "write" { 4 } else { 1 }});
     client.run(5);
-    assert_eq!(
-        client.tool("arcl_breakpoint", add("exec", &keeps))["bp_id"],
-        1
-    );
+    assert_eq!(client.tool("arcl_breakpoint", add("exec", &keeps))["id"], 1);
     client.tool("arcl_key", json!({"key": "a", "action": "press"}));
     let until = json!({"frames": 20, "until_break": true});
     let said = client.tool("arcl_run", until.clone());
     assert_eq!(said["stop_reason"], "breakpoint");
-    assert_eq!(said["breakpoint"]["bp_id"], 1);
-    assert_eq!(said["breakpoint"]["type"], "exec");
-    assert_eq!(said["breakpoint"]["pc"], keeps);
+    let hit = &said["break"];
+    assert_eq!((&hit["id"], &hit["type"]), (&json!(1), &json!("exec")));
+    assert_eq!(
+        (&hit["pc"], &hit["address"]),
+        (&json!(keeps), &json!(keeps))
+    );
+    assert_eq!(
+        (&hit["value"], &hit["is_write"]),
+        (&json!("0x2080"), &json!(false))
+    );
+    assert!(hit["description"].as_str().unwrap().contains(&keeps[2..]));
     let regs = client.tool("arcl_registers", json!({}));
     assert_eq!(
         (&regs["pc"], &regs["d0"], &regs["a0"]),
@@ -478,37 +557,45 @@ fn a_run_stops_at_an_instruction_and_at_a_change() {
     assert_eq!(stepped["pc"], format!("0x{next:x}"));
     assert_eq!(client.memory(&keys().address("key"), 4), "00000061");
     // Without `until_break` it goes past, and it goes on from where it stands.
+    // `bp_id` is the older name of `id`.
     client.tool("arcl_breakpoint", json!({"action": "remove", "bp_id": 1}));
-    client.refused("arcl_breakpoint", json!({"action": "remove", "bp_id": 1}));
+    let gone = json!({"action": "remove", "id": 1});
+    assert_eq!(client.failure("arcl_breakpoint", gone)["code"], "not_found");
 
-    assert_eq!(
-        client.tool("arcl_breakpoint", add("write", &key))["bp_id"],
-        2
-    );
+    assert_eq!(client.tool("arcl_breakpoint", add("write", &key))["id"], 2);
     client.tool("arcl_clear_input", json!({}));
     client.run(2);
     client.tool("arcl_key", json!({"key": "b", "action": "press"}));
     let said = client.tool("arcl_run", until.clone());
-    let hit = &said["breakpoint"];
-    assert_eq!((&hit["type"], &hit["bp_id"]), (&json!("write"), &json!(2)));
+    let hit = &said["break"];
+    assert_eq!((&hit["type"], &hit["id"]), (&json!("write"), &json!(2)));
+    assert_eq!((&hit["size"], &hit["is_write"]), (&json!(1), &json!(true)));
     assert_eq!(hit["pc"], keeps);
     let last = u32::from_str_radix(&key[2..], 16).unwrap() + 3;
     assert_eq!(hit["address"], format!("0x{last:x}"));
     assert_eq!(
-        (&hit["before"], &hit["after"]),
+        (&hit["before"], &hit["value"]),
         (&json!("0x61"), &json!("0x62"))
     );
     assert_eq!(client.tool("arcl_run", until)["stop_reason"], "frames");
+    // Without until_break nothing stops the run (12.3).
+    client.tool("arcl_key", json!({"key": "c", "action": "press"}));
+    let said = client.tool("arcl_run", json!({"frames": 20}));
+    assert_eq!(
+        (&said["stop_reason"], &said["frames_used"]),
+        (&json!("frames"), &json!(20))
+    );
 
     let list = client.tool("arcl_breakpoint", json!({"action": "list"}));
     assert_eq!(list["breakpoints"].as_array().unwrap().len(), 1);
+    assert_eq!(list["breakpoints"][0]["id"], 2);
     client.tool("arcl_breakpoint", json!({"action": "clear"}));
     for _ in 0..8 {
         client.tool("arcl_breakpoint", add("exec", "0x100"));
     }
-    assert!(client
-        .refused("arcl_breakpoint", add("exec", "0x100"))
-        .contains("8 already"));
+    let full = client.failure("arcl_breakpoint", add("exec", "0x100"));
+    assert!(full["message"].as_str().unwrap().contains("8 already"));
+    assert_eq!(full["code"], "limit_exceeded");
     client.tool("arcl_breakpoint", json!({"action": "clear"}));
     client.refused("arcl_breakpoint", add("exec", "0x101"));
     client.refused("arcl_breakpoint", add("write", "0xe00000"));
@@ -708,8 +795,8 @@ fn the_calls_of_the_program_are_kept() {
     let mut bad = place.client(&[], "BAD.X");
     let said = bad.tool("arcl_run", json!({"frames": 5}));
     assert_eq!(
-        (&said["stop_reason"], &said["state"]),
-        (&json!("ended"), &json!("ended"))
+        (&said["stop_reason"], &said["stop_cause"], &said["ended"]),
+        (&json!("stopped"), &json!("ended"), &json!(true))
     );
     assert!(said["end"].as_str().unwrap().contains("DOS $FF91"));
     let calls = bad.tool("x68k_calls", json!({"unanswered": true}));
@@ -732,7 +819,7 @@ fn a_macro_says_how_far_it_got() {
     let said = &result["structuredContent"];
     assert_eq!(
         (&said["steps_completed"], &said["frames_used"]),
-        (&json!(6), &json!(16))
+        (&json!(6), &json!(14))
     );
     assert!(said["results"][2]["text"]
         .as_str()
@@ -744,19 +831,63 @@ fn a_macro_says_how_far_it_got() {
     let steps = json!({"steps": [{"op": "run"}, {"op": "key", "key": "none", "action": "tap"}, {"op": "run"}]});
     let result = client.whole("arcl_input_macro", steps);
     assert_eq!(result["isError"], true);
-    assert_eq!(result["structuredContent"]["steps_completed"], 1);
-    assert_eq!(result["structuredContent"]["frame"], 17);
+    let said = &result["structuredContent"];
+    assert_eq!(
+        (
+            &said["steps_completed"],
+            &said["failed_step"],
+            &said["frame"]
+        ),
+        (&json!(1), &json!(1), &json!(15))
+    );
+    assert_eq!(said["error"]["code"], "unknown_key");
+
+    // The form of ARCL v0.6: the tool and its arguments.
+    let step = |tool: &str, args: Value| json!({"tool": tool, "args": args});
+    let steps = json!({"steps": [
+        step("arcl_key", json!({"key": "A", "action": "press"})),
+        step("arcl_run", json!({"frames": 4})),
+        step("arcl_key", json!({"key": "a", "action": "release"})),
+        step("arcl_run", json!({"frames": 2})),
+    ]});
+    let said = client.tool("arcl_input_macro", steps);
+    assert_eq!(
+        (
+            &said["steps_completed"],
+            &said["frames_used"],
+            &said["frame"]
+        ),
+        (&json!(4), &json!(6), &json!(21))
+    );
+    assert_eq!(said["results"][0]["key"], "a");
+    // A step that could never be done stops all before any is done.
+    let steps = json!({"steps": [
+        step("arcl_run", json!({"frames": 3})),
+        step("arcl_no_such_tool", json!({})),
+    ]});
+    let result = client.whole("arcl_input_macro", steps);
+    let said = &result["structuredContent"];
+    assert_eq!(
+        (
+            &said["steps_completed"],
+            &said["failed_step"],
+            &said["frame"]
+        ),
+        (&json!(0), &json!(1), &json!(21))
+    );
     // Nothing is done when one of them could never be.
     for steps in [
         json!([{"op": "run"}, {"op": "run", "frames": 0}]),
         json!([{"op": "run"}, {"op": "reset"}]),
+        json!([{"tool": "arcl_run", "args": {"frames": 1}, "frames": 2}]),
+        json!([{"tool": "arcl_run", "args": 1}]),
         json!([{"op": "run", "frames": 9000}, {"op": "type", "text": "x", "frames": 60}, {"op": "run", "frames": 940}]),
         json!([]),
         json!([5]),
     ] {
         client.refused("arcl_input_macro", json!({"steps": steps}));
     }
-    assert_eq!(client.tool("arcl_status", json!({}))["frame"], 17);
+    assert_eq!(client.tool("arcl_status", json!({}))["frame"], 21);
 }
 
 #[test]
@@ -772,7 +903,10 @@ fn a_long_run_can_be_cut_short() {
     let late = client.hear();
     assert_eq!(late["id"], "late");
     let said = &late["result"]["structuredContent"];
-    assert_eq!(said["stop_reason"], "time_limit");
+    assert_eq!(
+        (&said["stop_reason"], &said["stop_cause"]),
+        (&json!("stopped"), &json!("time_limit"))
+    );
     assert!(said["frames_used"].as_u64().unwrap() < 36000);
     assert!(began.elapsed() < Duration::from_secs(20));
 
@@ -784,7 +918,7 @@ fn a_long_run_can_be_cut_short() {
     let paused = client.hear();
     assert_eq!(paused["id"], "paused");
     assert_eq!(
-        paused["result"]["structuredContent"]["stop_reason"],
+        paused["result"]["structuredContent"]["stop_cause"],
         "paused"
     );
     assert_eq!(client.hear()["id"], "p");
@@ -795,7 +929,7 @@ fn a_long_run_can_be_cut_short() {
     left.say(run("left"));
     left.to = None;
     let said = left.hear();
-    assert_eq!(said["result"]["structuredContent"]["stop_reason"], "closed");
+    assert_eq!(said["result"]["structuredContent"]["stop_cause"], "closed");
     assert!(left.child.wait().unwrap().success());
     assert!(since.elapsed() < Duration::from_secs(20));
 
@@ -844,11 +978,51 @@ fn it_goes_on_by_itself_between_resume_and_pause() {
     // The program may end meanwhile.
     client.tool("arcl_key", json!({"key": "q", "action": "press"}));
     client.tool("arcl_resume", json!({}));
-    let state = |client: &mut Client| client.tool("arcl_status", json!({}))["state"].clone();
-    while state(&mut client) != "ended" {
+    let ended = |client: &mut Client| client.tool("arcl_status", json!({}))["ended"].clone();
+    while ended(&mut client) != true {
         assert!(began.elapsed() < Duration::from_secs(60));
     }
     client.refused("arcl_resume", json!({}));
+}
+
+#[test]
+fn a_hit_stops_it_going_on_by_itself() {
+    let place = Place::new("resume-stop");
+    let mut client = place.client(&[], "KEYS.X");
+    let key = format!(
+        "0x{}",
+        keys().address("key").to_lowercase().trim_start_matches('0')
+    );
+    client.run(5);
+    let add = json!({"action": "add", "type": "write", "address": key, "length": 4});
+    assert_eq!(client.tool("arcl_breakpoint", add)["id"], 1);
+    client.tool("arcl_key", json!({"key": "a", "action": "press"}));
+    assert_eq!(client.tool("arcl_resume", json!({}))["state"], "running");
+    let began = Instant::now();
+    // ARCL v0.6 12.3: a hit while free running stops the machine.
+    let status = loop {
+        let status = client.tool("arcl_status", json!({}));
+        if status["state"] == "paused" {
+            break status;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status["running"], false);
+    let hit = &status["break"];
+    assert_eq!((&hit["id"], &hit["type"]), (&json!(1), &json!("write")));
+    assert_eq!(hit["value"], "0x61");
+    let frame = status["frame"].as_u64().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let paused = client.tool("arcl_pause", json!({}));
+    assert_eq!(paused["frame"].as_u64().unwrap(), frame);
+    assert_eq!(
+        (&paused["stop_reason"], &paused["break"]),
+        (&json!("breakpoint"), hit)
+    );
+    // Going on again forgets it.
+    client.tool("arcl_run", json!({}));
+    assert!(client.tool("arcl_status", json!({})).get("break").is_none());
 }
 
 #[test]
@@ -986,4 +1160,225 @@ fn a_saved_state_is_taken_back() {
     // Held keys were cleared on load.
     let input = client.tool("arcl_input_state", json!({}));
     assert_eq!(input["keys"], json!([]));
+}
+
+#[test]
+fn named_states_are_kept_apart_and_outlive_the_server() {
+    let place = Place::new("slots");
+    let mut client = place.client(&["--out", "out"], "KEYS.X");
+    client.run(5);
+    let saved = client.tool("arcl_save_state", json!({"slot": "first"}));
+    assert_eq!(saved["slot"], "first");
+    let file = PathBuf::from(saved["path"].as_str().unwrap());
+    assert!(file.ends_with("out/arcl-state/first.state"));
+    assert!(place.0.join("out/arcl-state/first.state").is_file());
+    client.run(3);
+    client.tool("arcl_save_state", json!({"slot": "second"}));
+    client.run(3);
+    // Another name is another state, and the same name is saved over.
+    assert_eq!(
+        client.tool("arcl_load_state", json!({"slot": "first"}))["frame"],
+        5
+    );
+    client.run(1);
+    client.tool("arcl_save_state", json!({"slot": "first"}));
+    assert_eq!(
+        client.tool("arcl_load_state", json!({"slot": "second"}))["frame"],
+        8
+    );
+    assert_eq!(
+        client.tool("arcl_load_state", json!({"slot": "first"}))["frame"],
+        6
+    );
+    for (slot, code) in [
+        ("a/b", "bad_argument"),
+        ("..", "bad_argument"),
+        ("con", "bad_argument"),
+        ("none", "not_found"),
+    ] {
+        let wrong = json!({"slot": slot});
+        assert_eq!(
+            client.failure("arcl_load_state", wrong)["code"],
+            code,
+            "{slot}"
+        );
+    }
+    let long = "x".repeat(65);
+    client.refused("arcl_save_state", json!({"slot": long}));
+    drop(client);
+
+    // Another server finds them, in a folder of its own choosing.
+    let mut again = place.client(&["--state-dir", "out/arcl-state"], "KEYS.X");
+    let loaded = again.tool("arcl_load_state", json!({"slot": "second"}));
+    assert_eq!(
+        (&loaded["frame"], &loaded["slot"]),
+        (&json!(8), &json!("second"))
+    );
+    let status = again.tool("arcl_status", json!({}));
+    assert_eq!(status["arcl_spec"], "0.6");
+    assert!(status["states_folder"]
+        .as_str()
+        .unwrap()
+        .ends_with("arcl-state"));
+}
+
+#[test]
+fn the_status_says_what_a_hub_needs() {
+    let place = Place::new("status");
+    let mut client = place.client(&["--layers", "l0,l1"], "KEYS.X");
+    client.run(1);
+    let status = client.tool("arcl_status", json!({}));
+    assert_eq!(status["arcl_spec"], "0.6");
+    assert_eq!(status["server"]["name"], "xnr");
+    assert_eq!(status["layers"], json!(["control", "l0", "l1"]));
+    assert_eq!(status["screen"], json!({"width": 768, "height": 512}));
+    let fps = status["fps"].as_f64().unwrap();
+    assert!((50.0..62.0).contains(&fps), "{fps}");
+    assert!(status["features"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("named_states")));
+    // Names of keys in any case, given back as ARCL writes them.
+    client.tool("arcl_key", json!({"key": "Enter", "action": "press"}));
+    client.tool("arcl_key", json!({"key": "XF1", "action": "press"}));
+    let held = client.tool("arcl_input_state", json!({}));
+    assert_eq!(held["keys"], json!(["return", "xf1"]));
+    client.tool("arcl_key", json!({"key": "RETURN", "action": "release"}));
+    let held = client.tool("arcl_input_state", json!({}));
+    assert_eq!(held["keys"], json!(["xf1"]));
+    client.tool("arcl_clear_input", json!({}));
+    // A tap of the mouse goes on by its frames, and a move by none.
+    let tap = client.tool(
+        "arcl_mouse",
+        json!({"action": "tap", "button": "Left", "frames": 3}),
+    );
+    assert_eq!((&tap["frames_used"], &tap["frame"]), (&json!(3), &json!(4)));
+    let moved = client.tool("arcl_mouse", json!({"action": "move", "dx": 1, "dy": 1}));
+    assert_eq!(moved["frame"], 4);
+    let pad = client.tool(
+        "arcl_joypad",
+        json!({"button": "A", "action": "tap", "frames": 2}),
+    );
+    assert_eq!(
+        (&pad["button"], &pad["frames_used"], &pad["frame"]),
+        (&json!("a"), &json!(2), &json!(6))
+    );
+}
+
+#[test]
+fn a_run_stops_where_memory_is_read_or_touched() {
+    let place = Place::new("reads");
+    // A counter that one instruction reads and writes, and another only reads.
+    let code = Code::default()
+        .at("loop")
+        .to(0x41FA, "count") // LEA count(PC),A0
+        .at("adds")
+        .put(&[0x5290]) // ADDQ.L #1,(A0)
+        .at("reads")
+        .put(&[0x2210]) // MOVE.L (A0),D1
+        .to(0x6000, "loop")
+        .at("count")
+        .put(&[0, 0]);
+    fs::write(place.0.join("a/COUNT.X"), code.file()).unwrap();
+    let at = |name: &str| {
+        format!(
+            "0x{}",
+            code.address(name).to_lowercase().trim_start_matches('0')
+        )
+    };
+    let mut client = place.client(&[], "COUNT.X");
+    client.run(2);
+    let until = json!({"frames": 5, "until_break": true});
+    let add = |kind: &str, place: &str, length: u64| json!({"action": "add", "type": kind, "address": place, "length": length});
+
+    let read = client.tool("arcl_breakpoint", add("read", &at("count"), 4));
+    assert_eq!(read["type"], "read");
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["stop_reason"], "breakpoint");
+    let hit = &said["break"];
+    assert_eq!(
+        (
+            &hit["type"],
+            &hit["pc"],
+            &hit["address"],
+            &hit["size"],
+            &hit["is_write"]
+        ),
+        (
+            &json!("read"),
+            &json!(at("adds")),
+            &json!(at("count")),
+            &json!(4),
+            &json!(false)
+        )
+    );
+    assert!(hit["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("read of 0x"));
+    // The next read is that of the other instruction.
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["break"]["pc"], at("reads"));
+    // Without until_break nothing stops.
+    let said = client.tool("arcl_run", json!({"frames": 3}));
+    assert_eq!(said["frames_used"], 3);
+    client.tool("arcl_breakpoint", json!({"action": "clear"}));
+
+    // An access is a read or a write; a write of a byte in the middle counts.
+    client.tool("arcl_breakpoint", add("access", &at("count"), 4));
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["break"]["type"], "access");
+    client.tool("arcl_breakpoint", json!({"action": "clear"}));
+
+    // The fetch of the instructions themselves is no read.
+    client.tool("arcl_breakpoint", add("read", &at("loop"), 10));
+    let said = client.tool("arcl_run", until.clone());
+    assert_eq!(said["stop_reason"], "frames");
+    let list = client.tool("arcl_breakpoint", json!({"action": "list"}));
+    assert_eq!(list["breakpoints"][0]["type"], "read");
+}
+
+#[test]
+fn registers_are_written_and_the_stack_is_read() {
+    let place = Place::new("registers");
+    let mut client = place.client(&["--allow-write"], "KEYS.X");
+    client.run(2);
+    let before = client.tool("arcl_registers", json!({}));
+    let written = client.tool(
+        "arcl_write_registers",
+        json!({"d3": "0x12345678", "a2": 4096, "d7": "$ffffffff"}),
+    );
+    assert_eq!(
+        (&written["d3"], &written["a2"], &written["d7"]),
+        (&json!("0x12345678"), &json!("0x1000"), &json!("0xffffffff"))
+    );
+    assert_eq!(written["written"], json!(["a2", "d3", "d7"]));
+    assert_eq!(written["pc"], before["pc"]);
+    for wrong in [
+        json!({"d0": "12"}),
+        json!({"sr": "0x10000"}),
+        json!({"d0": -1}),
+        json!({"x9": 1}),
+        json!({}),
+    ] {
+        assert_eq!(
+            client.failure("arcl_write_registers", wrong)["code"],
+            "bad_argument"
+        );
+    }
+    // Nothing of a call that was refused is written.
+    let call = json!({"d1": 5, "d2": "nothing"});
+    client.refused("arcl_write_registers", call);
+    let now = client.tool("arcl_registers", json!({}));
+    assert_eq!(now["d1"], before["d1"]);
+
+    let sp = u32::from_str_radix(&before["a7"].as_str().unwrap()[2..], 16).unwrap();
+    client.tool("arcl_write_mem", json!({"address": sp, "data": "cafef00d"}));
+    let stack = client.tool("arcl_stack", json!({"count": 2}));
+    assert_eq!(stack["sp"], format!("0x{sp:x}"));
+    assert_eq!(stack["words"][0]["value"], "0xcafef00d");
+    assert_eq!(stack["words"][1]["address"], format!("0x{:x}", sp + 4));
+    let mut plain = place.client(&[], "KEYS.X");
+    let call = json!({"name": "arcl_write_registers", "arguments": {"d0": 1}});
+    assert_eq!(plain.ask("tools/call", call)["error"]["code"], -32602);
 }

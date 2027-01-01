@@ -32,7 +32,7 @@ use crate::result;
 use crate::shell::{prepare_watched, refuse, why};
 use crate::write_out;
 
-const USAGE: &str = "usage: xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--call-seconds N] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--mount B=PATH[:ro|:rw]] [--memory 1-12] [--time-policy accelerated|fidelity] --drive FOLDER|IMAGE [--writable] [--cgrom PATH | --font compat|minimal] NAME [ARGUMENTS]";
+const USAGE: &str = "usage: xnr mcp [--layers l0,l1,l2] [--allow-write] [--out FOLDER] [--state-dir FOLDER] [--call-seconds N] [--path FOLDERS] [--before LINE]... [--device 'PATH ARGUMENTS']... [--mount B=PATH[:ro|:rw]] [--memory 1-12] [--time-policy accelerated|fidelity] --drive FOLDER|IMAGE [--writable] [--cgrom PATH | --font compat|minimal] NAME [ARGUMENTS]";
 
 const TOOLS: &str = include_str!("mcp/tools.json");
 const LAYERS: [&str; 3] = ["l0", "l1", "l2"];
@@ -55,18 +55,31 @@ const STOPS: usize = 8;
 
 type Body = Map<String, Value>;
 
-/// Why a tool did not do what it was asked, and what it did until then.
+/// The version of the ARCL common specification that this server meets.
+const ARCL_SPEC: &str = "0.6";
+/// The folder in that of `--out` where named states are kept, when no
+/// `--state-dir` is given.
+const STATE_DIR: &str = "arcl-state";
+
+/// Why a tool did not do what it was asked, and what it did until then. The
+/// code is one of ARCL v0.6 (12.1), or `ended` when the program is over.
 struct Failure {
+    code: &'static str,
     message: String,
     done: Option<Body>,
 }
 
 impl<T: Into<String>> From<T> for Failure {
     fn from(message: T) -> Self {
-        Self {
-            message: message.into(),
-            done: None,
-        }
+        fail("bad_argument", message)
+    }
+}
+
+fn fail(code: &'static str, message: impl Into<String>) -> Failure {
+    Failure {
+        code,
+        message: message.into(),
+        done: None,
     }
 }
 
@@ -108,9 +121,35 @@ fn tools() -> Vec<Tool> {
     all.iter().map(tool).collect()
 }
 
-/// Whether the arguments are what the tool takes. What has no type there is an
-/// address.
+/// Whether each argument has the JSON type that the tool takes: a call where
+/// one has not is a mistake of the protocol (-32602). What has no type there is
+/// an address: an integer or a string.
+fn types(schema: &Value, arguments: &Body) -> Result<(), String> {
+    for (name, value) in arguments {
+        let Some(rule) = schema["properties"].get(name) else {
+            continue;
+        };
+        // No type, or more than one, is an integer or a string.
+        let fits = match rule["type"].as_str() {
+            Some("integer") => value.is_i64(),
+            Some("string") => value.is_string(),
+            Some("boolean") => value.is_boolean(),
+            Some("array") => value.is_array(),
+            Some("object") => value.is_object(),
+            _ => value.is_i64() || value.is_u64() || value.is_string(),
+        };
+        if !fits {
+            let kind = rule["type"].as_str().unwrap_or("an integer or a string");
+            return Err(format!("`{name}` must be {kind}"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the arguments are what the tool takes, their types aside: what is
+/// missing, what is not there, and values out of their range (bad_argument).
 fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
+    types(schema, arguments)?;
     for name in schema["required"].as_array().into_iter().flatten() {
         let name = name.as_str().unwrap_or_default();
         if !arguments.contains_key(name) {
@@ -126,18 +165,10 @@ fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
             Value::Array(items) => items.len() as i64,
             _ => value.as_i64().unwrap_or(0),
         };
-        let fits = match rule["type"].as_str() {
-            Some("integer") => value.is_i64(),
-            Some("string") => value.is_string(),
-            Some("boolean") => value.is_boolean(),
-            Some("array") => value.is_array(),
-            _ => address(value).is_some(),
-        };
-        if !fits {
-            let kind = rule["type"]
-                .as_str()
-                .unwrap_or("an address below 0x1000000");
-            return Err(format!("`{name}` must be {kind}"));
+        if rule.get("type").is_none() && address(value).is_none() {
+            return Err(format!(
+                "`{name}` must be an address below 0x1000000: an integer, or hex with 0x, $ or h ({value} is none)"
+            ));
         }
         if let Some(allowed) = rule["enum"].as_array() {
             if !allowed.contains(value) {
@@ -161,17 +192,25 @@ fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
     Ok(())
 }
 
+/// An address as ARCL v0.6 writes it (12.4): an integer, or hex with `0x`,
+/// `0X` or `$` before it or `h` or `H` after it. A string with none of these
+/// is no address, neither decimal nor hex.
 fn address(value: &Value) -> Option<u32> {
-    let number = match value {
+    value32(value).filter(|at| *at < 0x100_0000)
+}
+
+/// A value of 32 bits: an integer, or hex as an address is written.
+fn value32(value: &Value) -> Option<u32> {
+    match value {
         Value::String(text) => {
             let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
-            let digits = digits.or_else(|| text.strip_prefix('$'))?;
-            let plain = digits.bytes().all(|byte| byte.is_ascii_hexdigit());
-            u64::from_str_radix(digits, 16).ok().filter(|_| plain)?
+            let digits = digits.or_else(|| text.strip_prefix('$'));
+            let digits = digits.or_else(|| text.strip_suffix(['h', 'H']))?;
+            let plain = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
+            u32::from_str_radix(digits, 16).ok().filter(|_| plain)
         }
-        value => value.as_u64()?,
-    };
-    u32::try_from(number).ok().filter(|at| *at < 0x100_0000)
+        value => u32::try_from(value.as_u64()?).ok(),
+    }
 }
 
 fn hex(value: impl Into<u32>) -> Value {
@@ -183,6 +222,8 @@ struct Rules {
     layers: Vec<String>,
     write: bool,
     out: Option<PathBuf>,
+    /// Where named states are kept: `--state-dir`, or a folder in `--out`.
+    states: Option<PathBuf>,
     call: Duration,
 }
 
@@ -228,6 +269,17 @@ fn read(mut input: impl BufRead, mut take: impl FnMut(Result<Value, &'static str
             return;
         }
     }
+}
+
+/// A name that Windows keeps for a device, whatever follows it.
+fn is_device(stem: &str) -> bool {
+    let stem = stem.to_ascii_lowercase();
+    ["con", "prn", "aux", "nul"].contains(&&*stem)
+        || (stem.len() == 4
+            && stem
+                .get(..3)
+                .is_some_and(|name| ["com", "lpt"].contains(&name))
+            && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn say(message: &Value) {
@@ -282,51 +334,96 @@ impl Server {
     }
 
     /// Save a new file in the folder of `--out`.
-    fn out_file(&self, name: &str) -> Result<PathBuf, String> {
+    fn out_file(&self, name: &str) -> Result<PathBuf, Failure> {
         let Some(folder) = &self.rules.out else {
-            return Err("`path` needs a server that was started with --out FOLDER".to_string());
+            return Err(fail(
+                "path_denied",
+                "`path` needs a server that was started with --out FOLDER",
+            ));
         };
         let letters = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
         let stem = name.split('.').next().unwrap_or_default();
-        let is_device = ["con", "prn", "aux", "nul"].contains(&&*stem.to_ascii_lowercase())
-            || (stem.len() == 4 && ["com", "lpt"].contains(&&*stem[..3].to_ascii_lowercase()));
         let plain = name.len() <= 100 && !stem.is_empty() && !name.ends_with('.');
-        if !plain || !name.bytes().all(letters) || is_device {
-            return Err(
-                "`path` takes the name of a file, of letters, digits, `.`, `_` and `-`, with no folder"
-                    .to_string(),
-            );
+        if !plain || !name.bytes().all(letters) || is_device(stem) {
+            return Err(fail(
+                "path_denied",
+                "`path` takes the name of a file, of letters, digits, `.`, `_` and `-`, with no folder",
+            ));
         }
         Ok(folder.join(name))
     }
 
-    fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let path = self.out_file(name)?;
-        if self.saved + bytes.len() as u64 > SAVED {
-            return Err("this server has saved 256 MiB, and saves no more".to_string());
+    /// The file of a named state (12.9).
+    fn slot_file(&self, slot: &str) -> Result<PathBuf, Failure> {
+        let letters = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
+        if !(1..=64).contains(&slot.len()) || !slot.bytes().all(letters) || is_device(slot) {
+            return Err(fail(
+                "bad_argument",
+                "`slot` takes a name of 1 to 64 letters, digits, `_` and `-`",
+            ));
         }
+        let Some(folder) = &self.rules.states else {
+            return Err(fail(
+                "path_denied",
+                "`slot` needs a server that was started with --state-dir FOLDER or --out FOLDER",
+            ));
+        };
+        Ok(folder.join(format!("{slot}.state")))
+    }
+
+    fn room(&self, bytes: &[u8]) -> Result<(), Failure> {
+        if self.saved + bytes.len() as u64 > SAVED {
+            return Err(fail(
+                "limit_exceeded",
+                "this server has saved 256 MiB, and saves no more",
+            ));
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), Failure> {
+        let path = self.out_file(name)?;
+        self.room(bytes)?;
         let file = File::create_new(path);
         let mut file = file.map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists => "a file of that name is there already",
-            _ => "the file could not be made",
+            io::ErrorKind::AlreadyExists => {
+                fail("path_denied", "a file of that name is there already")
+            }
+            _ => fail("internal", "the file could not be made"),
         })?;
         self.saved += bytes.len() as u64;
         let written = file.write_all(bytes);
-        written.map_err(|_| "the file could not be written to its end".to_string())
+        written.map_err(|_| fail("internal", "the file could not be written to its end"))
     }
 
-    fn load_file(&self, name: &str) -> Result<Vec<u8>, String> {
+    /// Keep a state under its name, in place of what had that name.
+    fn save_slot(&mut self, slot: &str, bytes: &[u8]) -> Result<PathBuf, Failure> {
+        let path = self.slot_file(slot)?;
+        let folder = path.parent().map(PathBuf::from).unwrap_or_default();
+        std::fs::create_dir_all(&folder)
+            .map_err(|_| fail("internal", "the folder of the states could not be made"))?;
+        self.room(bytes)?;
+        self.saved += bytes.len() as u64;
+        let part = folder.join(format!(".{slot}.part"));
+        let written = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+            return Err(fail("internal", "the state file could not be written"));
+        }
+        Ok(path)
+    }
+
+    fn load_file(&self, path: &std::path::Path) -> Result<Vec<u8>, Failure> {
         const LARGEST_STATE: u64 = 64 << 20;
-        let path = self.out_file(name)?;
-        if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err("the state file is not there".to_string());
+        if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+            return Err(fail("not_found", "the state file is not there"));
         }
         let file =
-            File::open(path).map_err(|_| "the state file could not be opened".to_string())?;
+            File::open(path).map_err(|_| fail("internal", "the state file could not be opened"))?;
         let mut bytes = Vec::new();
         file.take(LARGEST_STATE)
             .read_to_end(&mut bytes)
-            .map_err(|_| "the state file could not be read".to_string())?;
+            .map_err(|_| fail("internal", "the state file could not be read"))?;
         Ok(bytes)
     }
 
@@ -377,12 +474,13 @@ impl Server {
                         return Next::GoOn;
                     }
                 };
-                if !self
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == name && self.offers(tool))
-                {
+                let tool = self.tools.iter().find(|tool| tool.name == name);
+                let Some(tool) = tool.filter(|tool| self.offers(tool)) else {
                     say_error(&id, -32602, "there is no such tool");
+                    return Next::GoOn;
+                };
+                if let Err(message) = types(&tool.shown["inputSchema"], &arguments) {
+                    say_error(&id, -32602, &message);
                     return Next::GoOn;
                 }
                 self.request = id;
@@ -410,29 +508,26 @@ impl Server {
         if self.stopped == Some("cancelled") {
             return;
         }
-        let (message, body) = match done {
-            Ok(body) => (None, Some(body)),
-            Err(failure) => (Some(failure.message), failure.done),
+        let failed = done.is_err();
+        let mut body = match done {
+            Ok(body) => body,
+            Err(failure) => {
+                let mut body = failure.done.unwrap_or_default();
+                let error = json!({"code": failure.code, "message": failure.message});
+                body.insert("error".to_string(), error);
+                body
+            }
         };
-        let body = body.map(|mut body| {
-            on.stamp(&mut body);
-            Value::Object(body)
-        });
-        let text = match (&message, &body) {
-            (Some(message), _) => message.clone(),
-            (None, body) => body.as_ref().map(Value::to_string).unwrap_or_default(),
-        };
-        let mut content = vec![json!({"type": "text", "text": text})];
+        on.stamp(&mut body);
+        let body = Value::Object(body);
+        let mut content = vec![json!({"type": "text", "text": body.to_string()})];
         content.extend(
             pictures
                 .into_iter()
                 .map(|data| json!({"type": "image", "data": data, "mimeType": "image/png"})),
         );
-        let mut result = json!({"content": content});
-        if let Some(body) = body {
-            result["structuredContent"] = body;
-        }
-        if message.is_some() {
+        let mut result = json!({"content": content, "structuredContent": body});
+        if failed {
             result["isError"] = true.into();
         }
         say(&json!({"jsonrpc": "2.0", "id": self.request, "result": result}));
@@ -451,8 +546,13 @@ struct Machine<'a> {
     /// Set while it goes on by itself.
     pace: Option<Pace>,
     held: keys::Held,
-    stops: Vec<(u64, Stop)>,
+    /// The breakpoints: their id, their kind (exec, write, read or access) and
+    /// what the machine looks for.
+    stops: Vec<(u64, &'static str, Stop)>,
     last_stop: u64,
+    /// The hit that stopped free running (ARCL v0.6 12.3), told by
+    /// `arcl_status` and `arcl_pause` until the machine goes on again.
+    stopped_by: Option<Value>,
     recent: Rc<RefCell<Recent>>,
     ear: Option<(Synth, Vec<[i16; 2]>)>,
 }
@@ -460,8 +560,34 @@ struct Machine<'a> {
 /// How far a run went.
 struct Went {
     frames: u64,
+    /// As XNR has it: frames, text_match, breakpoint, ended, time_limit,
+    /// paused, cancelled or closed.
     reason: &'static str,
     more: Body,
+}
+
+/// `stop_reason` as ARCL v0.6 has it (12.3), and what XNR says more of a
+/// stop that nobody asked for.
+fn stop_reason(reason: &'static str) -> (&'static str, Option<&'static str>) {
+    match reason {
+        "frames" | "text_match" | "breakpoint" | "step" => (reason, None),
+        "steps" => ("step", None),
+        other => ("stopped", Some(other)),
+    }
+}
+
+impl Went {
+    /// `frames_used`, `stop_reason` and what else the run found.
+    fn said(self) -> Body {
+        let mut said = self.more;
+        said.insert("frames_used".to_string(), self.frames.into());
+        let (reason, cause) = stop_reason(self.reason);
+        said.insert("stop_reason".to_string(), reason.into());
+        if let Some(cause) = cause {
+            said.insert("stop_cause".to_string(), cause.into());
+        }
+        said
+    }
 }
 
 impl<'a> Machine<'a> {
@@ -476,6 +602,7 @@ impl<'a> Machine<'a> {
             held: keys::Held::default(),
             stops: Vec::new(),
             last_stop: 0,
+            stopped_by: None,
             recent,
             ear: None,
         }
@@ -485,20 +612,23 @@ impl<'a> Machine<'a> {
         self.running.frames() - self.base
     }
 
+    /// `running` while it goes on by itself, and `paused` else, also when the
+    /// program is over: `ended` says that.
     fn state(&self) -> &'static str {
         match (&self.end, &self.pace) {
-            (Some(_), _) => "ended",
             (None, Some(_)) => "running",
-            (None, None) => "paused",
+            _ => "paused",
         }
     }
 
-    /// What every answer has.
+    /// What every answer has (12.2).
     fn stamp(&self, body: &mut Body) {
         body.insert("machine".to_string(), "x68k".into());
         body.insert("frame".to_string(), self.frame().into());
         body.insert("state".to_string(), self.state().into());
+        body.insert("running".to_string(), (self.state() == "running").into());
         if let Some(end) = &self.end {
+            body.insert("ended".to_string(), true.into());
             body.insert("end".to_string(), why(end).into());
             if let ScriptEnd::Exited(code) = end {
                 body.insert("exit_code".to_string(), (*code).into());
@@ -506,11 +636,28 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// One frame of a machine that goes on by itself.
+    /// One frame of a machine that goes on by itself. ARCL v0.6 12.3: a
+    /// breakpoint or watchpoint hit while free running stops the machine
+    /// like a debugger, and `arcl_status` and `arcl_pause` say what it hit.
     fn go_on(&mut self) {
-        if let Err(end) = self.running.frame(&self.control) {
-            self.end = Some(end);
-            self.pace = None;
+        let hit = if self.stops.is_empty() {
+            self.running.frame(&self.control).map(|()| None)
+        } else {
+            let stops: Vec<_> = self.stops.iter().map(|(.., stop)| stop.clone()).collect();
+            self.running.frame_until(&stops, &self.control)
+        };
+        match hit {
+            Err(end) => {
+                self.end = Some(end);
+                self.pace = None;
+            }
+            Ok(Some(hit)) => {
+                let said = self.hit(&hit);
+                self.stopped_by = Some(said);
+                self.pace = None;
+                return;
+            }
+            Ok(None) => {}
         }
         let elapsed = self.running.elapsed();
         if let Some(pace) = &mut self.pace {
@@ -520,8 +667,12 @@ impl<'a> Machine<'a> {
 
     fn run(&mut self, server: &mut Server, frames: u64, text: Option<&str>, stops: bool) -> Went {
         self.pace = None;
+        self.stopped_by = None;
         let from = self.frame();
         let mut more = Body::new();
+        // Only what comes after the call is looked for (12.3): a line with
+        // the text counts when there are more of it than there were.
+        let before = text.map(|text| lines_with(&self.running.text(), text));
         let reason = loop {
             if self.end.is_some() {
                 break "ended";
@@ -533,7 +684,7 @@ impl<'a> Machine<'a> {
                 break reason;
             }
             let hit = if stops && !self.stops.is_empty() {
-                let stops: Vec<_> = self.stops.iter().map(|(_, stop)| stop.clone()).collect();
+                let stops: Vec<_> = self.stops.iter().map(|(.., stop)| stop.clone()).collect();
                 self.running.frame_until(&stops, &self.control)
             } else {
                 self.running.frame(&self.control).map(|()| None)
@@ -542,14 +693,19 @@ impl<'a> Machine<'a> {
             match hit {
                 Err(end) => self.end = Some(end),
                 Ok(Some(hit)) => {
-                    more.insert("breakpoint".to_string(), self.hit(&hit));
+                    more.insert("break".to_string(), self.hit(&hit));
                     break "breakpoint";
                 }
                 Ok(None) => {}
             }
-            let Some(text) = text else { continue };
-            let lines = self.running.text();
-            if let Some(line) = lines.into_iter().find(|line| line.contains(text)) {
+            let (Some(text), Some(before)) = (text, &before) else {
+                continue;
+            };
+            let now = lines_with(&self.running.text(), text);
+            let new = now
+                .into_iter()
+                .find(|(line, count)| *count > before.get(line).copied().unwrap_or(0));
+            if let Some((line, _)) = new {
                 more.insert("matched_line".to_string(), line.into());
                 break "text_match";
             }
@@ -561,26 +717,60 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn hit(&self, hit: &Hit) -> Value {
-        let (id, stop) = &self.stops[hit.stop];
-        let mut said = json!({"bp_id": id, "pc": hex(hit.pc)});
-        match (stop, hit.change) {
-            (Stop::Change(..), Some((at, was, is))) => {
-                said["type"] = "write".into();
-                said["address"] = hex(at);
-                said["before"] = hex(was);
-                said["after"] = hex(is);
-                said["what"] = format!(
-                    "the instruction at 0x{:x} changed the byte at 0x{at:x} from 0x{was:x} to 0x{is:x}",
-                    hit.pc
+    /// What a breakpoint saw, as ARCL v0.6 has it (12.10).
+    fn hit(&mut self, hit: &Hit) -> Value {
+        let (id, kind, stop) = self.stops[hit.stop].clone();
+        let pc = hit.pc;
+        let (kind, address, size, value, is_write, description) = match (&stop, hit.change, hit.access) {
+            (Stop::Access { .. }, _, Some(access)) => {
+                let (at, size, value) = (access.address, access.size, access.value);
+                let digits = usize::from(size) * 2;
+                let bytes = if size == 1 { "byte" } else { "bytes" };
+                let (what, to) = if access.is_write {
+                    ("write", "to")
+                } else {
+                    ("read", "from")
+                };
+                (
+                    kind,
+                    at,
+                    u32::from(size),
+                    Some(value),
+                    access.is_write,
+                    format!(
+                        "{what} of 0x{value:0digits$x} ({size} {bytes}) {to} 0x{at:06x} by the instruction at 0x{pc:06x}"
+                    ),
                 )
-                .into();
             }
+            (Stop::Change(..), Some((at, was, is)), _) => (
+                "write",
+                at,
+                1,
+                Some(u32::from(is)),
+                true,
+                format!(
+                    "write of 0x{is:02x} (1 byte, was 0x{was:02x}) to 0x{at:06x} by the instruction at 0x{pc:06x}"
+                ),
+            ),
             _ => {
-                said["type"] = "exec".into();
-                said["address"] = hex(hit.pc);
-                said["what"] = format!("the instruction at 0x{:x} is the next one", hit.pc).into();
+                let opcode = self.running.read(pc, 2).ok();
+                let opcode = opcode.map(|bytes| u32::from(bytes[0]) << 8 | u32::from(bytes[1]));
+                (
+                    kind,
+                    pc,
+                    2,
+                    opcode,
+                    false,
+                    format!("the instruction at 0x{pc:06x} is about to run"),
+                )
             }
+        };
+        let mut said = json!({
+            "id": id, "type": kind, "pc": hex(pc), "address": hex(address), "size": size,
+            "value": value.map(hex), "is_write": is_write, "description": description,
+        });
+        if let (Stop::Change(..), Some((_, was, _))) = (&stop, hit.change) {
+            said["before"] = hex(was);
         }
         said
     }
@@ -595,11 +785,13 @@ impl<'a> Machine<'a> {
     fn alive(&self) -> Result<(), Failure> {
         match &self.end {
             None => Ok(()),
-            Some(end) => Err(format!(
-                "the program is over ({}); arcl_reset starts it again",
-                why(end)
-            )
-            .into()),
+            Some(end) => Err(fail(
+                "ended",
+                format!(
+                    "the program is over ({}); arcl_reset starts it again",
+                    why(end)
+                ),
+            )),
         }
     }
 
@@ -612,40 +804,81 @@ impl<'a> Machine<'a> {
         let word = |name: &str| arguments.get(name).and_then(Value::as_str);
         let place = |name: &str| arguments.get(name).and_then(address);
         match name {
-            "arcl_status" => Ok(self.status(server)),
+            "arcl_status" => {
+                let mut said = self.status(server);
+                if let Some(hit) = &self.stopped_by {
+                    said.insert("break".to_string(), hit.clone());
+                }
+                Ok(said)
+            }
             "arcl_pause" => {
                 self.pace = None;
-                Ok(Body::new())
+                let mut said = Body::new();
+                if let Some(hit) = &self.stopped_by {
+                    said.insert("stop_reason".to_string(), "breakpoint".into());
+                    said.insert("break".to_string(), hit.clone());
+                }
+                Ok(said)
             }
             "arcl_resume" => {
                 self.alive()?;
+                self.stopped_by = None;
                 self.pace.get_or_insert_with(Pace::new);
                 Ok(Body::new())
             }
             "arcl_reset" => Ok(Body::new()),
             "arcl_save_state" => {
                 self.alive()?;
-                let name = word("path").unwrap_or_default();
-                let bytes = self.running.save().map_err(|error| error.to_string())?;
-                server.save(name, &bytes)?;
-                Ok(body(json!({"path": name, "bytes": bytes.len()})))
+                let file = state_file(word("slot"), word("path"))?;
+                let bytes = self
+                    .running
+                    .save()
+                    .map_err(|error| fail("busy", error.to_string()))?;
+                let mut said = Body::new();
+                match file {
+                    StateFile::Slot(slot) => {
+                        let path = server.save_slot(slot, &bytes)?;
+                        said.insert("slot".to_string(), slot.into());
+                        said.insert("path".to_string(), path.display().to_string().into());
+                    }
+                    StateFile::Path(name) => {
+                        server.save(name, &bytes)?;
+                        said.insert("path".to_string(), name.into());
+                    }
+                }
+                said.insert("bytes".to_string(), bytes.len().into());
+                Ok(said)
             }
             "arcl_load_state" => {
                 self.alive()?;
-                let name = word("path").unwrap_or_default();
-                let bytes = server.load_file(name)?;
+                let file = state_file(word("slot"), word("path"))?;
+                let mut said = Body::new();
+                let path = match file {
+                    StateFile::Slot(slot) => {
+                        said.insert("slot".to_string(), slot.into());
+                        server.slot_file(slot)?
+                    }
+                    StateFile::Path(name) => server.out_file(name)?,
+                };
+                let bytes = server.load_file(&path)?;
+                let shown = match file {
+                    StateFile::Slot(_) => path.display().to_string(),
+                    StateFile::Path(name) => name.to_string(),
+                };
+                said.insert("path".to_string(), shown.into());
+                said.insert("bytes".to_string(), bytes.len().into());
                 match self.running.load(&bytes, &self.control) {
                     Ok(()) => {
                         self.held = Default::default();
                         self.pace = None;
-                        Ok(body(json!({"path": name, "bytes": bytes.len()})))
+                        Ok(said)
                     }
                     Err(error) => {
                         let message = error.to_string();
                         if error == StateError::Lost {
                             self.end = Some(ScriptEnd::Exited(1));
                         }
-                        Err(message.into())
+                        Err(fail("bad_argument", message))
                     }
                 }
             }
@@ -655,14 +888,14 @@ impl<'a> Machine<'a> {
                 let stops = stops == Some(&Value::Bool(true));
                 for (wanted, layer) in [(text.is_some(), "l1"), (stops, "l2")] {
                     if wanted && !server.rules.layers.iter().any(|known| known == layer) {
-                        return Err(format!("this server has no {layer}").into());
+                        return Err(fail(
+                            "layer_disabled",
+                            format!("this server has no {layer}"),
+                        ));
                     }
                 }
                 let went = self.run(server, number("frames").unwrap_or(1), text, stops);
-                let mut said = went.more;
-                said.insert("frames_used".to_string(), went.frames.into());
-                said.insert("stop_reason".to_string(), went.reason.into());
-                Ok(said)
+                Ok(went.said())
             }
             "arcl_screenshot" => self.screenshot(server, arguments),
             "arcl_key" => self.key(server, word("key").unwrap_or_default(), arguments),
@@ -671,7 +904,7 @@ impl<'a> Machine<'a> {
                 self.type_text(server, text, number("frames").unwrap_or(2))
             }
             "arcl_joypad" => self.joypad(server, word("button").unwrap_or_default(), arguments),
-            "arcl_mouse" => self.mouse(arguments),
+            "arcl_mouse" => self.mouse(server, arguments),
             "arcl_clear_input" => {
                 self.alive()?;
                 let held = std::mem::take(&mut self.held);
@@ -691,9 +924,54 @@ impl<'a> Machine<'a> {
             "arcl_audio_record" => self.record(server, number("frames").unwrap_or(1), word("path")),
             "arcl_console_read" => {
                 let lines = self.running.text();
-                Ok(body(json!({"rows": lines.len(), "text": lines.join("\n")})))
+                Ok(body(json!({
+                    "lines": lines, "rows": lines.len(), "text": lines.join("\n"),
+                })))
             }
             "arcl_registers" => Ok(self.registers()),
+            "arcl_write_registers" => {
+                self.alive()?;
+                let mut wanted = Vec::new();
+                for (name, value) in arguments {
+                    let wide = if name == "sr" { 0xFFFF } else { u32::MAX };
+                    let number = value32(value).filter(|number| *number <= wide);
+                    let number = number.ok_or_else(|| {
+                        format!("`{name}` must be an integer or hex with 0x, $ or h, at most 0x{wide:x}")
+                    })?;
+                    let order = match name.as_str() {
+                        "sr" => 0,
+                        "pc" => 2,
+                        _ => 1,
+                    };
+                    wanted.push((order, name.clone(), number));
+                }
+                if wanted.is_empty() {
+                    return Err("give at least one register".into());
+                }
+                wanted.sort();
+                for (_, name, number) in &wanted {
+                    self.running.set_register(name, *number);
+                }
+                let mut said = self.registers();
+                let names: Vec<_> = wanted.into_iter().map(|(_, name, _)| name).collect();
+                said.insert("written".to_string(), names.into());
+                Ok(said)
+            }
+            "arcl_stack" => {
+                let sp = self.running.regs().a[7] & 0x00FF_FFFF;
+                let mut words = Vec::new();
+                for index in 0..number("count").unwrap_or(16) as u32 {
+                    let at = sp + index * 4;
+                    let Ok(bytes) = self.running.read(at, 4) else {
+                        break;
+                    };
+                    let value = bytes
+                        .iter()
+                        .fold(0, |all, byte| all << 8 | u32::from(*byte));
+                    words.push(json!({"address": hex(at), "value": hex(value)}));
+                }
+                Ok(body(json!({"sp": hex(sp), "words": words})))
+            }
             "arcl_read_mem" => {
                 let (from, length) = (place("address").unwrap_or(0), number("length"));
                 let bytes = self.running.read(from, length.unwrap_or(16) as u32);
@@ -711,18 +989,22 @@ impl<'a> Machine<'a> {
                 self.running.write(from, &bytes).map_err(cannot_reach)?;
                 Ok(body(json!({"address": hex(from), "length": bytes.len()})))
             }
-            "arcl_breakpoint" => self.breakpoint(
-                word("action").unwrap_or_default(),
-                word("type").unwrap_or("exec"),
-                place("address"),
-                number("length"),
-                number("bp_id"),
-            ),
+            "arcl_breakpoint" => {
+                let id = number("id").or(number("bp_id"));
+                self.breakpoint(
+                    word("action").unwrap_or_default(),
+                    word("type").unwrap_or("exec"),
+                    place("address"),
+                    number("length"),
+                    id,
+                )
+            }
             "arcl_step" => {
                 self.alive()?;
                 self.pace = None;
+                self.stopped_by = None;
                 let (from, count) = (self.frame(), number("count").unwrap_or(1));
-                let (mut steps, mut reason) = (0, "steps");
+                let (mut steps, mut reason) = (0, "step");
                 while steps < count {
                     if steps % 1024 == 1023 {
                         if let Some(why) = server.over() {
@@ -739,8 +1021,12 @@ impl<'a> Machine<'a> {
                 }
                 let mut said = self.registers();
                 said.insert("steps".to_string(), steps.into());
-                said.insert("stop_reason".to_string(), reason.into());
-                said.insert("frames_used".to_string(), (self.frame() - from).into());
+                let went = Went {
+                    frames: self.frame() - from,
+                    reason,
+                    more: Body::new(),
+                };
+                said.extend(went.said());
                 Ok(said)
             }
             "x68k_layout" => self.layout(word("structure").unwrap_or_default(), place("address")),
@@ -772,24 +1058,31 @@ impl<'a> Machine<'a> {
                 });
                 Ok(body(json!({"calls": counts.collect::<Vec<_>>()})))
             }
-            _ => Err("there is no such tool".into()),
+            _ => Err(fail("unsupported", "there is no such tool")),
         }
     }
 
     fn status(&mut self, server: &Server) -> Body {
         let picture = self.running.picture();
         let (width, height) = picture.map_or((0, 0), |picture| (picture.width, picture.height));
+        let mut layers = vec!["control".to_string()];
+        layers.extend(server.rules.layers.iter().cloned());
         body(json!({
-            "server": format!("xnr {}", env!("CARGO_PKG_VERSION")),
+            "arcl_spec": ARCL_SPEC,
+            "server": {"name": "xnr", "version": env!("CARGO_PKG_VERSION")},
+            "fps": self.running.fps(),
+            "screen": {"width": width, "height": height},
+            "features": ["exact_break", "named_states", "audio"],
             "program": self.line,
             "elapsed_cycles": self.running.elapsed(),
             "clock_hz": u64::from(self.running.clock_mhz()) * 1_000_000,
             "ram_bytes": self.running.ram_len(),
             "width": width,
             "height": height,
-            "layers": server.rules.layers,
+            "layers": layers,
             "writes_allowed": server.rules.write,
             "files_allowed": server.rules.out.is_some(),
+            "states_folder": server.rules.states.as_ref().map(|folder| folder.display().to_string()),
             "call_seconds": server.rules.call.as_secs(),
         }))
     }
@@ -808,19 +1101,13 @@ impl<'a> Machine<'a> {
         said
     }
 
-    /// Press, wait, let go, and wait for one frame, so that a second tap is one.
+    /// Press, go on by exactly `frames`, and let go (12.5): the next call sees
+    /// it let go, and nothing more has run.
     fn tap(&mut self, server: &mut Server, frames: u64, act: impl Fn(&mut Self, bool)) -> Body {
         act(self, true);
         let went = self.run(server, frames, None, false);
         act(self, false);
-        let after = self.run(server, 1, None, false);
-        let mut said = Body::new();
-        let used = went.frames + after.frames;
-        said.insert("frames_used".to_string(), used.into());
-        if used <= frames {
-            said.insert("stop_reason".to_string(), after.reason.into());
-        }
-        said
+        went.said()
     }
 
     fn hold_key(&mut self, name: &str, number: u8, down: bool) {
@@ -839,18 +1126,19 @@ impl<'a> Machine<'a> {
 
     fn key(&mut self, server: &mut Server, name: &str, arguments: &Body) -> Done {
         self.alive()?;
-        let number = keys::number(name).ok_or_else(|| format!("there is no key `{name}`"))?;
+        let (name, number) = keys::canonical(name)
+            .ok_or_else(|| fail("unknown_key", format!("there is no key `{name}`")))?;
         let mut said = Body::new();
         match arguments["action"].as_str() {
-            Some("press") => self.hold_key(name, number, true),
-            Some("release") => self.hold_key(name, number, false),
+            Some("press") => self.hold_key(&name, number, true),
+            Some("release") => self.hold_key(&name, number, false),
             _ => {
                 if self.held.is_down(number) {
                     return Err(format!("`{name}` is held already").into());
                 }
                 let frames = arguments.get("frames").and_then(Value::as_u64);
-                said = self.tap(server, frames.unwrap_or(2), |on, down| {
-                    on.hold_key(name, number, down);
+                said = self.tap(server, frames.unwrap_or(1), |on, down| {
+                    on.hold_key(&name, number, down);
                 });
             }
         }
@@ -859,19 +1147,25 @@ impl<'a> Machine<'a> {
         Ok(said)
     }
 
+    /// Each character held for `frames` and let go for one frame, so that two
+    /// of the same key are two.
     fn type_text(&mut self, server: &mut Server, text: &str, frames: u64) -> Done {
         self.alive()?;
         let mut strokes = Vec::new();
         for char in text.chars() {
             let stroke = keys::typed(char);
-            strokes.push(stroke.ok_or_else(|| format!("there is no key for `{char}`"))?);
+            strokes.push(
+                stroke
+                    .ok_or_else(|| fail("unknown_key", format!("there is no key for `{char}`")))?,
+            );
         }
         if !self.held.keys.is_empty() {
             return Err("a key is held; arcl_clear_input lets go of it".into());
         }
+        let total = strokes.len() as u64;
         let (mut typed, mut used) = (0u64, 0);
         for (number, shift) in strokes {
-            let said = self.tap(server, frames, |on, down| {
+            let held = self.tap(server, frames, |on, down| {
                 // SHIFT goes down first and comes up last.
                 let mut both = [("shift", 0x70), ("character", number)];
                 if !down {
@@ -883,32 +1177,53 @@ impl<'a> Machine<'a> {
                     }
                 }
             });
-            used += said["frames_used"].as_u64().unwrap_or(0);
-            typed += 1;
-            let Some(reason) = said.get("stop_reason") else {
-                continue;
+            used += held["frames_used"].as_u64().unwrap_or(0);
+            let said = if held["stop_reason"] == "frames" {
+                let rest = self.run(server, 1, None, false).said();
+                used += rest["frames_used"].as_u64().unwrap_or(0);
+                rest
+            } else {
+                held
             };
-            let done = body(json!({
-                "chars_typed": typed, "frames_used": used, "stop_reason": reason,
+            typed += 1;
+            if said["stop_reason"] == "frames" {
+                continue;
+            }
+            let mut done = body(json!({
+                "typed": typed, "dropped": total - typed, "frames_used": used,
+                "stop_reason": said["stop_reason"],
             }));
+            if let Some(cause) = said.get("stop_cause") {
+                done.insert("stop_cause".to_string(), cause.clone());
+            }
             // RETURN may well end the program.
-            if typed == text.chars().count() as u64 {
+            if typed == total {
                 return Ok(done);
             }
-            let reason = reason.as_str().unwrap_or_default();
+            let cause = said
+                .get("stop_cause")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let code = if cause == "ended" { "ended" } else { "busy" };
             return Err(Failure {
-                message: format!("stopped ({reason}) after {typed} characters"),
+                code,
+                message: format!("stopped ({cause}) after {typed} characters"),
                 done: Some(done),
             });
         }
-        Ok(body(json!({"chars_typed": typed, "frames_used": used})))
+        Ok(body(json!({
+            "typed": typed, "dropped": 0, "frames_used": used, "stop_reason": "frames",
+        })))
     }
 
     fn joypad(&mut self, server: &mut Server, button: &str, arguments: &Body) -> Done {
         self.alive()?;
         let port = arguments.get("port").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let button = button.to_ascii_lowercase();
         let bit = keys::PAD.iter().find(|(name, _)| *name == button);
-        let bit = bit.ok_or("there is no such button")?.1;
+        let bit = bit
+            .ok_or_else(|| fail("unknown_key", format!("there is no button `{button}`")))?
+            .1;
         let hold = |on: &mut Self, down: bool| {
             let pad = &mut on.held.pads[port];
             *pad = if down { *pad | bit } else { *pad & !bit };
@@ -924,7 +1239,7 @@ impl<'a> Machine<'a> {
                     return Err(format!("`{button}` is held already").into());
                 }
                 let frames = arguments.get("frames").and_then(Value::as_u64);
-                said = self.tap(server, frames.unwrap_or(2), hold);
+                said = self.tap(server, frames.unwrap_or(1), hold);
             }
         }
         said.insert("port".to_string(), port.into());
@@ -933,14 +1248,18 @@ impl<'a> Machine<'a> {
         Ok(said)
     }
 
-    fn mouse(&mut self, arguments: &Body) -> Done {
+    fn mouse(&mut self, server: &mut Server, arguments: &Body) -> Done {
         self.alive()?;
         let action = arguments["action"].as_str().unwrap_or_default();
         let button = arguments.get("button").and_then(Value::as_str);
+        let button = button.map(str::to_ascii_lowercase);
         let dots = ["dx", "dy"].map(|name| arguments.get(name).and_then(Value::as_i64));
         if action == "move" {
             if button.is_some() || dots == [None, None] {
                 return Err("move takes `dx` and `dy`".into());
+            }
+            if arguments.contains_key("frames") {
+                return Err("move does not advance the machine and takes no `frames`".into());
             }
             let [dx, dy] = dots.map(|dots| dots.unwrap_or(0) as i32);
             self.running.act(InputEvent::Move(dx, dy));
@@ -949,15 +1268,33 @@ impl<'a> Machine<'a> {
         if dots != [None, None] {
             return Err("only move takes `dx` and `dy`".into());
         }
-        let found = keys::BUTTONS.iter().find(|(name, _)| Some(*name) == button);
-        let (name, bit) = found.ok_or("press and release take `button`")?;
-        if action == "press" {
-            self.held.buttons |= bit;
-        } else {
-            self.held.buttons &= !bit;
+        let found = keys::BUTTONS
+            .iter()
+            .find(|(name, _)| Some(*name) == button.as_deref());
+        let (name, bit) = *found.ok_or("press, release and tap take `button`: left or right")?;
+        let hold = |on: &mut Self, down: bool| {
+            if down {
+                on.held.buttons |= bit;
+            } else {
+                on.held.buttons &= !bit;
+            }
+            on.running.act(InputEvent::Buttons(on.held.buttons));
+        };
+        let mut said = Body::new();
+        match action {
+            "press" => hold(self, true),
+            "release" => hold(self, false),
+            _ => {
+                if self.held.buttons & bit != 0 {
+                    return Err(format!("`{name}` is held already").into());
+                }
+                let frames = arguments.get("frames").and_then(Value::as_u64);
+                said = self.tap(server, frames.unwrap_or(1), hold);
+            }
         }
-        self.running.act(InputEvent::Buttons(self.held.buttons));
-        Ok(body(json!({"action": action, "button": name})))
+        said.insert("action".to_string(), action.into());
+        said.insert("button".to_string(), name.into());
+        Ok(said)
     }
 
     fn input_state(&self) -> Body {
@@ -976,45 +1313,72 @@ impl<'a> Machine<'a> {
         }))
     }
 
+    /// A macro (12.7). Every step is looked at before any is done.
     fn steps(&mut self, server: &mut Server, steps: &Value) -> Done {
-        const OPS: [&str; 8] = [
-            "key",
-            "type",
-            "joypad",
-            "mouse",
-            "clear_input",
-            "run",
-            "screenshot",
-            "console_read",
+        const TOOLS: [&str; 8] = [
+            "arcl_key",
+            "arcl_type",
+            "arcl_joypad",
+            "arcl_mouse",
+            "arcl_clear_input",
+            "arcl_run",
+            "arcl_screenshot",
+            "arcl_console_read",
         ];
-        // All of it is looked at before anything is done.
+        let undone = |index: usize, failure: Failure| {
+            let mut failure = failure;
+            failure.message = format!("step {index}: {}", failure.message);
+            let mut done = body(json!({
+                "steps_completed": 0, "frames_used": 0, "results": [], "failed_step": index,
+            }));
+            done.extend(failure.done.take().unwrap_or_default());
+            failure.done = Some(done);
+            failure
+        };
         let mut wanted = Vec::new();
         let mut frames = 0;
         for (index, step) in steps.as_array().into_iter().flatten().enumerate() {
-            let wrong = |message: &str| Failure::from(format!("step {}: {message}", index + 1));
-            let mut arguments = body(step.clone());
-            let op = arguments.remove("op");
-            let op = op.as_ref().and_then(Value::as_str).unwrap_or_default();
-            if !OPS.contains(&op) {
-                return Err(wrong("`op` is none that a macro has"));
+            let (name, arguments) =
+                macro_step(step).map_err(|message| undone(index, message.into()))?;
+            if !TOOLS.contains(&&*name) {
+                return Err(undone(
+                    index,
+                    fail(
+                        "bad_argument",
+                        format!("`{name}` is no tool that a macro has"),
+                    ),
+                ));
             }
-            let name = format!("arcl_{op}");
             let tool = server.tools.iter().find(|tool| tool.name == name);
             let tool = tool.filter(|tool| server.offers(tool));
-            let tool = tool.ok_or_else(|| wrong("this server does not offer that"))?;
-            check(&tool.shown["inputSchema"], &arguments).map_err(|error| wrong(&error))?;
+            let tool = tool.ok_or_else(|| {
+                undone(
+                    index,
+                    fail("layer_disabled", "this server does not offer that"),
+                )
+            })?;
+            check(&tool.shown["inputSchema"], &arguments)
+                .map_err(|error| undone(index, error.into()))?;
             let each = arguments.get("frames").and_then(Value::as_u64);
             let text = arguments.get("text").and_then(Value::as_str).unwrap_or("");
-            frames += match op {
-                "run" => each.unwrap_or(1),
-                "type" => text.chars().count() as u64 * (each.unwrap_or(2) + 1),
-                "key" | "joypad" if arguments["action"] == "tap" => each.unwrap_or(2) + 1,
+            frames += match &*name {
+                "arcl_run" => each.unwrap_or(1),
+                "arcl_type" => text.chars().count() as u64 * (each.unwrap_or(2) + 1),
+                "arcl_key" | "arcl_joypad" | "arcl_mouse" if arguments["action"] == "tap" => {
+                    each.unwrap_or(1)
+                }
                 _ => 0,
             };
             wanted.push((name, arguments));
         }
+        if wanted.is_empty() {
+            return Err(fail("bad_argument", "there are no steps"));
+        }
         if frames > MACRO {
-            return Err(format!("the steps have {frames} frames, and {MACRO} are the most").into());
+            return Err(fail(
+                "limit_exceeded",
+                format!("the steps have {frames} frames, and {MACRO} are the most"),
+            ));
         }
         let from = self.frame();
         let mut results = Vec::new();
@@ -1027,29 +1391,34 @@ impl<'a> Machine<'a> {
                     self.stamp(&mut said);
                     results.push(Value::Object(said));
                 }
-                Err(failure) => failed = Some(failure.message),
+                Err(failure) => failed = Some((failure.code, failure.message)),
             }
             let late = Instant::now() >= server.until;
             if results.len() < wanted.len() && failed.is_none() {
                 failed = stopped
                     .or(late.then_some("time_limit"))
-                    .map(|reason| format!("stopped ({reason})"));
+                    .map(|reason| ("busy", format!("stopped ({reason})")));
             }
             if failed.is_some() {
                 break;
             }
         }
-        let done = body(json!({
+        let mut done = body(json!({
             "steps_completed": results.len(),
             "frames_used": self.frame() - from,
             "results": results,
         }));
         match failed {
             None => Ok(done),
-            Some(message) => Err(Failure {
-                message: format!("after {} steps: {message}", done["steps_completed"]),
-                done: Some(done),
-            }),
+            Some((code, message)) => {
+                let index = done["steps_completed"].as_u64().unwrap_or(0);
+                done.insert("failed_step".to_string(), index.into());
+                Err(Failure {
+                    code,
+                    message: format!("step {index}: {message}"),
+                    done: Some(done),
+                })
+            }
         }
     }
 
@@ -1099,7 +1468,10 @@ impl<'a> Machine<'a> {
     fn record(&mut self, server: &mut Server, frames: u64, path: Option<&str>) -> Done {
         self.alive()?;
         if path.is_some() && server.rules.out.is_none() {
-            return Err("`path` needs a server that was started with --out FOLDER".into());
+            return Err(fail(
+                "path_denied",
+                "`path` needs a server that was started with --out FOLDER",
+            ));
         }
         self.running.listen(true);
         self.ear = Some((Synth::new(self.running.elapsed()), Vec::new()));
@@ -1119,14 +1491,12 @@ impl<'a> Machine<'a> {
             "seconds": samples.len() as f64 / f64::from(RATE),
             "peak": peak, "rms": rms.round() as u64, "silent": peak < 256,
             "first_sound_sample": first,
-            "frames_used": went.frames, "stop_reason": went.reason,
         }));
+        said.extend(went.said());
         if let Some(name) = path {
-            if let Err(message) = server.save(name, &wave(&samples)) {
-                return Err(Failure {
-                    message,
-                    done: Some(said),
-                });
+            if let Err(mut failure) = server.save(name, &wave(&samples)) {
+                failure.done = Some(said);
+                return Err(failure);
             }
             said.insert("path".to_string(), name.into());
         }
@@ -1144,46 +1514,73 @@ impl<'a> Machine<'a> {
         match action {
             "add" => {
                 if self.stops.len() == STOPS {
-                    return Err(format!("there are {STOPS} already, and no more fit").into());
+                    return Err(fail(
+                        "limit_exceeded",
+                        format!("there are {STOPS} already, and no more fit"),
+                    ));
                 }
                 let at = at.ok_or("add takes `address`")?;
-                let stop = if kind == "write" {
-                    let length = length.unwrap_or(1) as u32;
-                    if at + length > self.running.ram_len() {
-                        return Err("write breakpoints are for main RAM".into());
+                let (kind, stop) = match kind {
+                    "write" => {
+                        let length = length.unwrap_or(1) as u32;
+                        if at + length > self.running.ram_len() {
+                            return Err("write breakpoints are for main RAM".into());
+                        }
+                        ("write", Stop::Change(at, length))
                     }
-                    Stop::Change(at, length)
-                } else {
-                    if length.unwrap_or(1) != 1 || at % 2 != 0 {
-                        return Err("exec takes the even address of one instruction".into());
+                    "exec" => {
+                        if length.unwrap_or(1) != 1 || at % 2 != 0 {
+                            return Err("exec takes the even address of one instruction".into());
+                        }
+                        ("exec", Stop::At(at))
                     }
-                    Stop::At(at)
+                    _ => {
+                        let length = length.unwrap_or(1) as u32;
+                        if at + length > 0x100_0000 {
+                            return Err("the place goes past 0xffffff".into());
+                        }
+                        let (name, reads, writes) = match kind {
+                            "read" => ("read", true, false),
+                            _ => ("access", true, true),
+                        };
+                        let stop = Stop::Access {
+                            from: at,
+                            length,
+                            reads,
+                            writes,
+                        };
+                        (name, stop)
+                    }
                 };
                 self.last_stop += 1;
-                self.stops.push((self.last_stop, stop));
+                self.stops.push((self.last_stop, kind, stop));
                 Ok(body(json!({
-                    "action": "add", "bp_id": self.last_stop, "type": kind, "address": hex(at),
+                    "action": "add", "id": self.last_stop, "type": kind, "address": hex(at),
+                    "length": length.unwrap_or(1),
                 })))
             }
             "remove" => {
-                let id = id.ok_or("remove takes `bp_id`")?;
-                let place = self.stops.iter().position(|(known, _)| *known == id);
-                self.stops
-                    .remove(place.ok_or("there is no such breakpoint")?);
-                Ok(body(json!({"action": "remove", "bp_id": id})))
+                let id = id.ok_or("remove takes `id`")?;
+                let place = self.stops.iter().position(|(known, ..)| *known == id);
+                let place =
+                    place.ok_or_else(|| fail("not_found", "there is no such breakpoint"))?;
+                self.stops.remove(place);
+                Ok(body(json!({"action": "remove", "id": id})))
             }
             "clear" => {
                 self.stops.clear();
                 Ok(body(json!({"action": "clear"})))
             }
             _ => {
-                let stops = self.stops.iter().map(|(id, stop)| match stop {
-                    Stop::At(at) => {
-                        json!({"bp_id": id, "type": "exec", "address": hex(*at), "length": 1})
-                    }
-                    Stop::Change(at, length) => {
-                        json!({"bp_id": id, "type": "write", "address": hex(*at), "length": length})
-                    }
+                let stops = self.stops.iter().map(|(id, kind, stop)| {
+                    let (at, length) = match stop {
+                        Stop::At(at) => (*at, 1),
+                        Stop::Change(at, length)
+                        | Stop::Access {
+                            from: at, length, ..
+                        } => (*at, *length),
+                    };
+                    json!({"id": id, "type": kind, "address": hex(at), "length": length})
                 });
                 Ok(body(
                     json!({"action": "list", "breakpoints": stops.collect::<Vec<_>>()}),
@@ -1226,6 +1623,51 @@ impl<'a> Machine<'a> {
         }
         Ok(body(json!({"structure": name, "fields": fields})))
     }
+}
+
+/// Where a state goes: a name in the folder of states, or a file in `--out`.
+#[derive(Clone, Copy)]
+enum StateFile<'a> {
+    Slot(&'a str),
+    Path(&'a str),
+}
+
+fn state_file<'a>(slot: Option<&'a str>, path: Option<&'a str>) -> Result<StateFile<'a>, Failure> {
+    match (slot, path) {
+        (Some(slot), None) => Ok(StateFile::Slot(slot)),
+        (None, Some(path)) => Ok(StateFile::Path(path)),
+        _ => Err(fail("bad_argument", "give either `slot` or `path`")),
+    }
+}
+
+/// A step of a macro as the tool and its arguments: `{"tool", "args"}` as
+/// ARCL v0.6 has it, or the older `{"tool", ...}` and `{"op", ...}` with the
+/// arguments beside it.
+fn macro_step(step: &Value) -> Result<(String, Body), String> {
+    let Value::Object(step) = step else {
+        return Err("a step is an object with `tool` and `args`".to_string());
+    };
+    let mut step = step.clone();
+    let tool = match (step.remove("tool"), step.remove("op")) {
+        (Some(Value::String(tool)), None) => tool,
+        (None, Some(Value::String(op))) => format!("arcl_{op}"),
+        _ => return Err("a step names its `tool` (or the older `op`)".to_string()),
+    };
+    match step.remove("args") {
+        None => Ok((tool, step)),
+        Some(Value::Object(args)) if step.is_empty() => Ok((tool, args)),
+        Some(Value::Object(_)) => Err("a step has `tool` and `args`, and nothing more".to_string()),
+        Some(_) => Err("`args` is an object".to_string()),
+    }
+}
+
+/// The lines that have `text`, and how many of each there are.
+fn lines_with(lines: &[String], text: &str) -> std::collections::BTreeMap<String, usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    for line in lines.iter().filter(|line| line.contains(text)) {
+        *counts.entry(line.clone()).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn cannot_reach(at: u32) -> Failure {
@@ -1294,9 +1736,11 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
         layers: LAYERS.map(String::from).to_vec(),
         write: false,
         out: None,
+        states: None,
         call: Duration::from_secs(60),
     };
     let (mut path, mut before, mut rest) = (None, Vec::new(), Vec::new());
+    let mut states = None;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--allow-write" => rules.write = true,
@@ -1328,6 +1772,14 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
                     return refuse("--out takes a folder that is there");
                 }
             }
+            "--state-dir" => {
+                let folder = args.next().map(PathBuf::from);
+                let made = folder.filter(|folder| std::fs::create_dir_all(folder).is_ok());
+                states = made.filter(|folder| folder.is_dir());
+                if states.is_none() {
+                    return refuse("--state-dir takes a folder that is there or can be made");
+                }
+            }
             _ => {
                 rest.push(flag);
                 rest.extend(args);
@@ -1335,6 +1787,8 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
+    // Named states are kept apart from the other files of --out.
+    rules.states = states.or_else(|| rules.out.as_ref().map(|out| out.join(STATE_DIR)));
     let (sender, coming) = mpsc::sync_channel(WAITING);
     let mut server = Server {
         rules,
@@ -1422,6 +1876,7 @@ mod tests {
                 layers: Vec::new(),
                 write: false,
                 out: Some(folder.clone()),
+                states: None,
                 call: Duration::ZERO,
             },
             tools: Vec::new(),
@@ -1433,9 +1888,11 @@ mod tests {
             stopped: None,
             pictures: Vec::new(),
         };
-        assert_eq!(server.save("a", b"123"), Ok(()));
-        assert!(server.save("b", b"456").unwrap_err().contains("256 MiB"));
-        assert_eq!(server.save("b", b"45"), Ok(()));
+        assert!(server.save("a", b"123").is_ok());
+        let failure = server.save("b", b"456").unwrap_err();
+        assert!(failure.message.contains("256 MiB"));
+        assert_eq!(failure.code, "limit_exceeded");
+        assert!(server.save("b", b"45").is_ok());
         assert!(server.save("c", b"6").is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
         std::fs::remove_dir_all(&folder).unwrap();

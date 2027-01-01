@@ -27,8 +27,8 @@ pub use contract::{
     ServiceTarget, UntrustedData,
 };
 pub use env_policy::{
-    is_plain_name, DriveAccess, EnvLimits, EnvPolicy, PolicyError, SharedDriveSpec, SoftwareDrive,
-    SoftwareSpec, VmProfile, VmSpec,
+    is_plain_name, BackendKind, DriveAccess, EnvLimits, EnvPolicy, PolicyError, SharedDriveSpec,
+    SoftwareDrive, SoftwareSpec, VmBackend, VmProfile, VmSpec,
 };
 pub use id::{CallId, Capability, CorrelationId, EnvId, IdError, JobId, SemVer, ServiceId, VmId};
 pub use lifecycle::{
@@ -256,11 +256,75 @@ vms:
         assert!(policy.allows_capability(&Capability::new("vm.exec").unwrap()));
         assert!(policy.allows_capability(&Capability::new("vm.observe").unwrap()));
         assert!(!policy.allows_capability(&Capability::new("host.build").unwrap()));
+        // `vm.arcl` is not covered by `vm.*`; an env names it itself.
+        assert!(!policy.allows_capability(&Capability::new("vm.arcl").unwrap()));
 
         assert!(policy.resolve_under_workspace("vms/vm-a/work").is_ok());
         assert!(policy.resolve_under_workspace("../outside").is_err());
         assert!(policy.resolve_under_workspace("C:\\Windows").is_err());
         assert!(policy.resolve_under_workspace("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn a_vm_can_be_backed_by_an_arcl_server() {
+        let head = r#"
+schema_version: 1
+env_id: lab-main
+workspace_root: E:\xnr_workspaces\lab-main
+default_profile: x68k-10mhz-base
+limits:
+  max_vms: 4
+  job_timeout_seconds: 60
+  macro_timeout_seconds: 15
+  max_artifact_bytes: 16777216
+  max_bus_messages: 1024
+capabilities_allowed:
+  - vm.*
+"#;
+        let vms = r#"vms:
+  - vm_id: msx
+    profile: x68k-10mhz-base
+    backend:
+      kind: arcl
+      command:
+        - C:/openMSX/openmsx.exe
+        - -mcp-layers
+        - "l0,l1,l2"
+      cwd: C:/openMSX
+      env:
+        OPENMSX_SYSTEM_DATA: C:/openMSX/share
+  - vm_id: towns
+    profile: x68k-10mhz-base
+    backend:
+      kind: arcl
+      command: [C:/towns/Tsugaru_CUI.exe, -mcp, "{out}"]
+  - vm_id: x68k
+    profile: x68k-10mhz-base
+"#;
+        let policy = EnvPolicy::parse_str(&format!("{head}{vms}")).expect("parse env.yaml");
+        assert!(schema::fits_env_schema(
+            &serde_json::to_value(&policy).unwrap()
+        ));
+        let msx = policy.vms[0].arcl().expect("an arcl backend");
+        assert_eq!(msx.command[2], "l0,l1,l2");
+        assert_eq!(msx.cwd.as_deref(), Some("C:/openMSX"));
+        assert_eq!(msx.env["OPENMSX_SYSTEM_DATA"], "C:/openMSX/share");
+        assert_eq!(policy.vms[1].arcl().unwrap().command[2], "{out}");
+        assert!(policy.vms[2].arcl().is_none());
+
+        // The worker's settings are not for it, and a command is needed.
+        let wrong = [
+            "vms:\n  - vm_id: a\n    profile: x68k-10mhz-base\n    memory_mb: 2\n    backend:\n      kind: arcl\n      command: [x]\n",
+            "vms:\n  - vm_id: a\n    profile: x68k-10mhz-base\n    backend:\n      kind: arcl\n",
+            "vms:\n  - vm_id: a\n    profile: x68k-10mhz-base\n    backend:\n      kind: worker\n      command: [x]\n",
+            "vms:\n  - vm_id: a\n    profile: x68k-10mhz-base\n    backend:\n      kind: qemu\n      command: [x]\n",
+        ];
+        for vms in wrong {
+            assert!(
+                EnvPolicy::parse_str(&format!("{head}{vms}")).is_err(),
+                "{vms}"
+            );
+        }
     }
 
     #[test]

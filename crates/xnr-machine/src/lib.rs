@@ -29,6 +29,7 @@ mod sound;
 mod sylvia;
 mod system_port;
 mod time;
+mod watch;
 #[cfg(test)]
 mod wiring_tests;
 
@@ -36,6 +37,7 @@ pub use instrument::Messages;
 pub use screen::Picture;
 pub use sound::{SoundChange, SoundEvent};
 pub use time::{ChargeError, ClockStop, TimePolicy, VirtualClock};
+pub use watch::{Access, Watched};
 
 use xnr_types::keep::{sum, Broken, Keep, Source};
 use xnr_types::{keep, AddressMask, CpuModel, GuestAddr};
@@ -230,6 +232,8 @@ pub struct RamBus {
     bus_waits: bool,
     /// Waits not yet paid, in 1/40 of a CPU cycle.
     owed_wait40: u32,
+    /// Places whose accesses by the CPU a debugger looks for.
+    watch: Option<Box<watch::Watch>>,
 }
 
 impl RamBus {
@@ -284,6 +288,7 @@ impl RamBus {
             cpu_model: CpuModel::Mc68000,
             bus_waits: true,
             owed_wait40: 0,
+            watch: None,
         }
     }
 
@@ -332,6 +337,28 @@ impl RamBus {
 
     pub fn ram_len(&self) -> u32 {
         self.ram.len() as u32
+    }
+
+    /// Look for the accesses of the CPU at these places from now on, or at
+    /// none.
+    pub fn watch(&mut self, places: Vec<Watched>) {
+        self.watch = (!places.is_empty()).then(|| Box::new(watch::Watch::new(places)));
+    }
+
+    /// The accesses that were seen since the last time, the first first.
+    pub fn take_accesses(&mut self) -> Vec<Access> {
+        self.watch
+            .as_mut()
+            .map(|watch| watch.take())
+            .unwrap_or_default()
+    }
+
+    /// The CPU read or wrote `size` bytes from `address`.
+    #[inline]
+    pub fn note_access(&mut self, address: u32, size: u8, value: u32, is_write: bool) {
+        if let Some(watch) = &mut self.watch {
+            watch.note(address, size, value, is_write);
+        }
     }
 
     /// Main RAM, guest address 0 at the first byte.
@@ -478,6 +505,13 @@ impl RamBus {
     /// Frames shown since the machine began.
     pub fn frames(&self) -> u64 {
         self.frames
+    }
+
+    /// Cycles of 10 MHz in one frame as the CRTC is set now.
+    pub fn frame_cycles(&self) -> i32 {
+        self.crtc
+            .as_ref()
+            .map_or(crtc::VSYNC_NORM, crtc::Crtc::vertical_cycles)
     }
 
     /// Operands the DMA controller has moved. One access of the guest can move
@@ -867,6 +901,8 @@ keep!(RamBus {
     mask, cgrom, ipl, own_roms, screen, heard, cpu_model, finished,
     // How the host runs the bus.
     bus_waits,
+    // What a debugger looks for, which is no part of the machine.
+    watch,
 });
 
 #[cfg(test)]

@@ -966,9 +966,12 @@ impl Hub {
                 if s.starts_with("vm.input.") {
                     return vm.input(caller, s, params);
                 }
-                // These put the machine to another time, or move it a little.
+                // These put the machine to another time, or move it a little. A
+                // tool of an ARCL server may do either.
                 let wheel = match s {
-                    "vm.state.load" | "vm.step" => Some(vm.take_wheel(caller, s, None)?),
+                    "vm.state.load" | "vm.step" | "vm.arcl.call" => {
+                        Some(vm.take_wheel(caller, s, None)?)
+                    }
                     _ => None,
                 };
                 let (who, method) = (caller.clone(), s.to_string());
@@ -992,6 +995,9 @@ impl Hub {
                     "profile": entry.spec.profile,
                     "running": entry.vm.is_running(),
                 });
+                if entry.spec.arcl().is_some() {
+                    item["backend"] = "arcl".into();
+                }
                 if let Some(job) = entry.vm.driver() {
                     item["busy_with"] = job.into();
                     if entry.vm.is_live() {
@@ -1813,6 +1819,7 @@ impl Hub {
             writable,
             shared_mounts,
             software: None,
+            backend: None,
         };
         // Before anything is copied, and again with the drives of the software.
         self.policy.validate_vm(&spec).map_err(|e| e.to_string())?;

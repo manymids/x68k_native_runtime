@@ -103,6 +103,18 @@ target/release/xnr shell --drive tests/guest/hello
 
 Run `xnr` alone to see all commands and arguments.
 
+### MCP (ARCL v0.6)
+
+`xnr mcp` speaks the ARCL common specification v0.6 ([arcl_common_spec.en.md](arcl_common_spec.en.md), chapter 12) on standard input and output; `arcl_status` says `"arcl_spec": "0.6"`.
+
+- Options: `--layers l0,l1,l2` (control is always on), `--allow-write` (for `arcl_write_mem` and `arcl_write_registers`), `--out FOLDER` (files that `path` names), `--state-dir FOLDER` (named states), `--call-seconds N`.
+- Named states: `arcl_save_state {"slot": "NAME"}` keeps `NAME.state` (letters, digits, `_`, `-`, up to 64) in `--state-dir`, or in `arcl-state` inside `--out` when no `--state-dir` is given. A later save of the same name overwrites it; the file stays after the server ends. `path` still saves a new file in `--out`.
+- Every reply has `machine` (`x68k`), `frame`, `state` (`paused`/`running`) and `running`; a program that is over is `paused` with `ended: true`. A failure is `isError` with `{"error": {"code", "message"}}`; besides the codes of the specification XNR uses `ended` for a program that is over.
+- Addresses are integers or hex with `0x`, `$` or an `h` suffix. A tap of `arcl_key`, `arcl_joypad` or `arcl_mouse` advances exactly `frames` (default 1).
+- Key names are case-insensitive and come back in lower case: `a`-`z`, `0`-`9`, `f1`-`f10`, `return` (`enter`), `space`, `escape` (`esc`), `backspace` (`bs`), `tab`, `shift`, `ctrl`, `up`, `down`, `left`, `right`, `home`, `insert` (`ins`), `delete` (`del`), `minus`, `comma`, `period`, `slash`, `semicolon`, `colon`, `at`, `leftbracket`, `rightbracket`, `backslash` (`yen`), `caret`, `underscore`. The X68000 has no `=` key (`equal` is refused; `arcl_type` types `=` as SHIFT and `-`). Keys of the X68000 only: `kana`, `romaji`, `code`, `capslock`, `hiragana`, `zenkaku`, `xf1`-`xf5`, `undo`, `help`, `clr`, `rollup` (`pagedown`), `rolldown` (`pageup`), `break`, `copy`, `symbol`, `register`, `opt1`, `opt2`, `lshift`, `rshift`, `lctrl`, `rctrl`, `kp0`-`kp9`, `kp_enter`, `kp_plus`, `kp_minus`, `kp_multiply`, `kp_divide`, `kp_equals`, `kp_comma`, `kp_period`. Joypad buttons: `up`, `down`, `left`, `right`, `a`, `b` at port 0 or 1.
+- Breakpoints are `exec`, `write` (a byte of main RAM changes), `read` and `access` (reads and writes of the processor itself). `arcl_disasm` is not there yet. `arcl_run` stops at one only with `until_break`; continuous emulation (`arcl_resume`) always stops at one like a debugger, and `arcl_status` and `arcl_pause` then carry `break`. Register values, like addresses, come back as `"0x"` hex strings.
+- How precise a hit is (ARCL v0.6 12.10): `exec` stops before the instruction at the address. `write` is seen after the instruction (or the transfer within it) that gives a byte of main RAM another value, with `pc` the start of that instruction; writing the same value again is not seen, and neither is a change that is undone within one call of DOS or IOCS that XNR answers itself. `read` and `access` see only the processor's own accesses: not the DMA controller's, and not those of the DOS and IOCS calls that XNR answers itself. A word read within the 14 bytes from the start of the instruction, or within the 4 bytes from the start of the next one, is taken for an instruction fetch (the 68000's prefetch) and is not counted, so a program that reads its own code just ahead of itself is not seen.
+
 ### Several VMs and LLMs
 
 `xnr-hub` runs several VMs together and lets you control them from a page in the browser and over MCP. It is for Windows.
@@ -113,6 +125,22 @@ target/release/xnr-hub --env demo ui
 ```
 
 See [docs/hub.md](docs/hub.md) (in Japanese) for how to use it.
+
+A hub VM can also be backed by any ARCL v0.6 MCP server instead of `xnr worker`: TOWNS, MSX (openMSX), PC-98, goose, arcl_windows_x68k or `xnr mcp` itself. Give the VM a `backend` in `env.yaml`:
+
+```yaml
+vms:
+  - vm_id: msx
+    profile: x68k-10mhz-base      # required, not used by an arcl backend
+    backend:
+      kind: arcl
+      command: [C:/openMSX/openmsx.exe, -machine, C-BIOS_MSX2+, -mcp]
+      cwd: C:/openMSX             # default: the VM's work folder
+      env:
+        OPENMSX_SYSTEM_DATA: C:/openMSX/share
+```
+
+`{work}`, `{out}` and `{vm}` in `command`, `cwd` and `env` stand for the VM's work folder, its snapshots folder and its id. The hub then maps its services to `arcl_*` calls: `vm.run_frames` → `arcl_run`, `vm.screen.capture` → `arcl_screenshot`, `vm.console.read` → `arcl_console_read`, `vm.input.*` → `arcl_key`/`arcl_type`/`arcl_joypad`/`arcl_mouse`/`arcl_clear_input`, `vm.state.save/load` → named slots; `vm.wait_until`, `vm.act` and saving for `env.vm.stop`/`env.vm.resume` are built from several calls. The new service `vm.arcl.call {vm, tool, args}` (capability `vm.arcl`, which `vm.*` does not cover: an env lists it by name) calls any tool of the server, machine-specific ones too. `vm.app.run`, `vm.file.*`, `vm.abi.*`, recording and live play in the page are refused as unsupported for backend arcl. Details, and what a hub needs from `arcl_link` to join two machines, are in [docs/hub.md](docs/hub.md).
 
 ## Fonts
 
