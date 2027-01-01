@@ -107,13 +107,15 @@ pub fn number(name: &str) -> Option<u8> {
 }
 
 /// Other names of keys, and the name that ARCL v0.6 gives each (12.6).
-const ALIASES: [(&str, &str); 8] = [
+const ALIASES: [(&str, &str); 9] = [
     ("enter", "return"),
     ("esc", "escape"),
     ("bs", "backspace"),
     ("ins", "insert"),
     ("del", "delete"),
     ("yen", "backslash"),
+    // There is no `=` key. This is the one to the right of `-`.
+    ("equal", "caret"),
     ("pagedown", "rollup"),
     ("pageup", "rolldown"),
 ];
@@ -125,6 +127,19 @@ pub fn canonical(name: &str) -> Option<(String, u8)> {
     let known = ALIASES.iter().find(|(alias, _)| *alias == lower);
     let lower = known.map_or(lower, |(_, canonical)| (*canonical).to_string());
     number(&lower).map(|number| (lower, number))
+}
+
+/// The name of a key by its number.
+fn name(number: u8) -> Option<String> {
+    let plain = (b'a'..=b'z').chain(b'0'..=b'9').map(char::from);
+    let plain = plain.map(String::from);
+    let plain = plain.chain((1..=10).map(|key| format!("f{key}")));
+    let known = KEYS.iter().map(|(name, _)| (*name).to_string());
+    plain
+        .chain(known)
+        .find(|name| self::number(name) == Some(number))
+        .and_then(|name| canonical(&name))
+        .map(|(name, _)| name)
 }
 
 /// The key for a character, and whether SHIFT is down with it.
@@ -154,6 +169,17 @@ pub struct Held {
 }
 
 impl Held {
+    /// As [`xnr_kernel::Running::held`] gives it.
+    pub fn of((down, pads, buttons): (u128, [u8; 2], u8)) -> Self {
+        let numbers = (0..0x80).filter(|number| down & 1 << number != 0);
+        let keys = numbers.filter_map(|number| Some((name(number)?, number)));
+        Self {
+            keys: keys.collect(),
+            pads,
+            buttons,
+        }
+    }
+
     pub fn is_down(&self, number: u8) -> bool {
         self.keys.values().any(|held| *held == number)
     }

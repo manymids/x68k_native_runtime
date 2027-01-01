@@ -93,12 +93,28 @@ impl<'a> Running<'a> {
 
     /// Go on from a state of the same program. Whoever hears the sound calls
     /// [`Self::listen`] again: the time of the machine is another now.
+    ///
+    /// Whoever holds a key now is not who held one then, so all keys are let go.
     pub fn load(&mut self, state: &[u8], control: &Control) -> Result<(), StateError> {
+        self.load_held(state, control)?;
+        self.machine.bus.let_go();
+        Ok(())
+    }
+
+    /// [`Self::load`] with the keys, the joysticks and the mouse held as they
+    /// were then. [`Self::held`] says how.
+    pub fn load_held(&mut self, state: &[u8], control: &Control) -> Result<(), StateError> {
         state::load(self.machine, &self.about, state)?;
         let now = self.machine.bus.elapsed();
         self.machine.service.watch(control, now);
         self.waited = false;
         Ok(())
+    }
+
+    /// The keys that are down, a bit for each, the switches of both joysticks
+    /// and the buttons of the mouse.
+    pub fn held(&self) -> (u128, [u8; 2], u8) {
+        self.machine.bus.held()
     }
 
     pub fn act(&mut self, event: InputEvent) {

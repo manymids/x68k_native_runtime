@@ -682,6 +682,15 @@ impl RamBus {
         self.joysticks.release_all();
     }
 
+    /// What is held now: a bit for each key that is down, the switches of both
+    /// joysticks as [`Self::hold_joystick`] takes them, and the mouse buttons.
+    #[must_use]
+    pub fn held(&self) -> (u128, [u8; 2], u8) {
+        let sticks = [0, 1].map(|port| !self.joysticks.read(port));
+        let buttons = self.scc.as_ref().map_or(0, scc::Scc::buttons);
+        (self.keys_down, sticks, buttons)
+    }
+
     /// Be as a machine with the same ROMs and as much memory was that
     /// [`Keep::store`] has written. That leaves out the ROMs, and the picture
     /// and the sound, which are made from the state. After an error this

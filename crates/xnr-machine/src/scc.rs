@@ -243,6 +243,11 @@ impl Scc {
         self.buttons = buttons & 3;
     }
 
+    #[must_use]
+    pub fn buttons(&self) -> u8 {
+        self.buttons
+    }
+
     /// Let the mouse send for `cycles`.
     pub fn pass(&mut self, cycles: i32) {
         if self.packet.is_empty() {

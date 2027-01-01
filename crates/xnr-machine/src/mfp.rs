@@ -489,9 +489,11 @@ impl Mfp {
         self.set_line(FM, true);
     }
 
-    /// `false` when too many wait already.
+    /// `false` when too many wait already. For keys that come up there is
+    /// more room, one place for each key: one that is lost stays down.
     pub fn send_key(&mut self, code: u8) -> bool {
-        let room = self.keys.len() < MOST_KEYS;
+        let most = MOST_KEYS + if code & 0x80 == 0 { 0 } else { 0x80 };
+        let room = self.keys.len() < most;
         if room {
             self.keys.push_back(code);
         }
@@ -835,6 +837,8 @@ mod tests {
         mfp.write(RECEIVER, 0);
         assert!((0..MOST_KEYS).all(|_| mfp.send_key(1)));
         assert!(!mfp.send_key(1));
+        assert!((0x80..=0xFF).all(|key| mfp.send_key(key)));
+        assert!(!mfp.send_key(0x81));
         mfp.step_cycles(2 * KEY_CYCLES, FRAME);
         assert!(!mfp.has_pending());
         mfp.write(RECEIVER, 1);

@@ -131,6 +131,7 @@ fn types(schema: &Value, arguments: &Body) -> Result<(), String> {
         };
         // No type, or more than one, is an integer or a string.
         let fits = match rule["type"].as_str() {
+            _ if name == "grid" => value.is_i64() || value.is_boolean(),
             Some("integer") => value.is_i64(),
             Some("string") => value.is_string(),
             Some("boolean") => value.is_boolean(),
@@ -139,7 +140,10 @@ fn types(schema: &Value, arguments: &Body) -> Result<(), String> {
             _ => value.is_i64() || value.is_u64() || value.is_string(),
         };
         if !fits {
-            let kind = rule["type"].as_str().unwrap_or("an integer or a string");
+            let kind = match rule["type"].as_str() {
+                _ if name == "grid" => "an integer or a boolean",
+                kind => kind.unwrap_or("an integer or a string"),
+            };
             return Err(format!("`{name}` must be {kind}"));
         }
     }
@@ -147,18 +151,19 @@ fn types(schema: &Value, arguments: &Body) -> Result<(), String> {
 }
 
 /// Whether the arguments are what the tool takes, their types aside: what is
-/// missing, what is not there, and values out of their range (bad_argument).
-fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
+/// missing, what is not there, and values out of their range (bad_argument),
+/// and more frames than there may be (limit_exceeded).
+fn check(schema: &Value, arguments: &Body) -> Result<(), Failure> {
     types(schema, arguments)?;
     for name in schema["required"].as_array().into_iter().flatten() {
         let name = name.as_str().unwrap_or_default();
         if !arguments.contains_key(name) {
-            return Err(format!("`{name}` is missing"));
+            return Err(format!("`{name}` is missing").into());
         }
     }
     for (name, value) in arguments {
         let Some(rule) = schema["properties"].get(name) else {
-            return Err(format!("there is no argument `{name}`"));
+            return Err(format!("there is no argument `{name}`").into());
         };
         let size = match value {
             Value::String(text) => text.chars().count() as i64,
@@ -168,11 +173,12 @@ fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
         if rule.get("type").is_none() && address(value).is_none() {
             return Err(format!(
                 "`{name}` must be an address below 0x1000000: an integer, or hex with 0x, $ or h ({value} is none)"
-            ));
+            )
+            .into());
         }
         if let Some(allowed) = rule["enum"].as_array() {
             if !allowed.contains(value) {
-                return Err(format!("`{name}` must be one of {}", rule["enum"]));
+                return Err(format!("`{name}` must be one of {}", rule["enum"]).into());
             }
         }
         for (key, too, says) in [
@@ -185,7 +191,16 @@ fn check(schema: &Value, arguments: &Body) -> Result<(), String> {
         ] {
             let limit = rule[key].as_i64();
             if limit.is_some_and(|limit| size.cmp(&limit) as i64 == too) {
-                return Err(format!("`{name}` must be {says} {}", rule[key]));
+                let message = format!("`{name}` must be {says} {}", rule[key]);
+                let over = name == "frames" && key == "maximum";
+                return Err(fail(
+                    if over {
+                        "limit_exceeded"
+                    } else {
+                        "bad_argument"
+                    },
+                    message,
+                ));
             }
         }
     }
@@ -867,9 +882,11 @@ impl<'a> Machine<'a> {
                 };
                 said.insert("path".to_string(), shown.into());
                 said.insert("bytes".to_string(), bytes.len().into());
-                match self.running.load(&bytes, &self.control) {
+                match self.running.load_held(&bytes, &self.control) {
                     Ok(()) => {
-                        self.held = Default::default();
+                        // A state has no picture, but all that one is made of.
+                        self.running.renew_screen();
+                        self.held = keys::Held::of(self.running.held());
                         self.pace = None;
                         Ok(said)
                     }
@@ -1357,8 +1374,7 @@ impl<'a> Machine<'a> {
                     fail("layer_disabled", "this server does not offer that"),
                 )
             })?;
-            check(&tool.shown["inputSchema"], &arguments)
-                .map_err(|error| undone(index, error.into()))?;
+            check(&tool.shown["inputSchema"], &arguments).map_err(|error| undone(index, error))?;
             let each = arguments.get("frames").and_then(Value::as_u64);
             let text = arguments.get("text").and_then(Value::as_str).unwrap_or("");
             frames += match &*name {
@@ -1434,7 +1450,10 @@ impl<'a> Machine<'a> {
             return Err(format!("that is not inside the picture of {width}x{height}").into());
         }
         let scale = number("scale").unwrap_or(1);
-        let grid = number("grid").unwrap_or(0);
+        let grid = match arguments.get("grid") {
+            Some(Value::Bool(on)) => usize::from(*on) * 8,
+            _ => number("grid").unwrap_or(0),
+        };
         if grid > 0 && scale < 2 {
             return Err("`grid` needs `scale` of 2 or more".into());
         }

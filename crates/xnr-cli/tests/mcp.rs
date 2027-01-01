@@ -327,6 +327,7 @@ fn every_tool_in_the_list_is_there_and_takes_what_it_says() {
     for (tool, arguments, code) in [
         ("arcl_run", json!({"frames": 0}), "bad_argument"),
         ("arcl_run", json!({"frames": -1}), "bad_argument"),
+        ("arcl_run", json!({"frames": 36001}), "limit_exceeded"),
         (
             "arcl_key",
             json!({"key": "nokey", "action": "press"}),
@@ -675,6 +676,7 @@ fn a_picture_is_cut_and_enlarged_and_files_stay_in_their_folder() {
         json!({"y": 512}),
         json!({"scale": 16}),
         json!({"grid": 8}),
+        json!({"grid": true}),
     ] {
         client.refused("arcl_screenshot", wrong);
     }
@@ -1216,6 +1218,20 @@ fn named_states_are_kept_apart_and_outlive_the_server() {
     );
     let status = again.tool("arcl_status", json!({}));
     assert_eq!(status["arcl_spec"], "0.6");
+
+    // What was held then is held again, and only that.
+    again.tool("arcl_key", json!({"key": "equal", "action": "press"}));
+    again.tool("arcl_joypad", json!({"button": "a", "action": "press"}));
+    let held = again.tool("arcl_input_state", json!({}));
+    assert_eq!(held["keys"], json!(["caret"]));
+    again.tool("arcl_save_state", json!({"slot": "held"}));
+    again.tool("arcl_clear_input", json!({}));
+    again.tool("arcl_key", json!({"key": "x", "action": "press"}));
+    again.tool("arcl_load_state", json!({"slot": "held"}));
+    let back = again.tool("arcl_input_state", json!({}));
+    for part in ["keys", "joypad", "mouse"] {
+        assert_eq!(back[part], held[part]);
+    }
     assert!(status["states_folder"]
         .as_str()
         .unwrap()

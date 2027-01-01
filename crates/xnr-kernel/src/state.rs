@@ -126,8 +126,6 @@ pub(crate) fn load(machine: &mut Started, about: &[u8], state: &[u8]) -> Result<
     take(machine, &mut from).map_err(|_| StateError::Lost)?;
     let dos = machine.service.dos_mut().ok_or(StateError::Lost)?;
     dos.reopen(files).map_err(|_| StateError::Lost)?;
-    // Whoever holds a key now is not who held one then.
-    machine.bus.let_go();
     Ok(())
 }
 
@@ -333,6 +331,12 @@ mod tests {
         running.load(&state, &control).unwrap();
         go(&mut running, 5);
         assert_eq!(held(&mut running), 0);
+        // Who says so holds it again.
+        running.load_held(&state, &control).unwrap();
+        let (keys, sticks, buttons) = running.held();
+        assert_eq!((keys, sticks, buttons), (1 << 0x70, [1, 0], 0));
+        go(&mut running, 5);
+        assert_eq!(held(&mut running), 1);
     }
 
     /// `XNR_GAMES` is a folder as an app has it: for each game a folder with
