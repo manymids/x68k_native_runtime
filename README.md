@@ -126,6 +126,22 @@ target/release/xnr-hub --env demo ui
 
 See [docs/hub.md](docs/hub.md) (in Japanese) for how to use it.
 
+A hub VM can also be backed by any ARCL v0.6 MCP server instead of `xnr worker`: TOWNS, MSX (openMSX), PC-98, goose, arcl_windows_x68k or `xnr mcp` itself. Give the VM a `backend` in `env.yaml`:
+
+```yaml
+vms:
+  - vm_id: msx
+    profile: x68k-10mhz-base      # required, not used by an arcl backend
+    backend:
+      kind: arcl
+      command: [C:/openMSX/openmsx.exe, -machine, C-BIOS_MSX2+, -mcp]
+      cwd: C:/openMSX             # default: the VM's work folder
+      env:
+        OPENMSX_SYSTEM_DATA: C:/openMSX/share
+```
+
+`{work}`, `{out}` and `{vm}` in `command`, `cwd` and `env` stand for the VM's work folder, its snapshots folder and its id. The hub then maps its services to `arcl_*` calls: `vm.run_frames` → `arcl_run`, `vm.screen.capture` → `arcl_screenshot`, `vm.console.read` → `arcl_console_read`, `vm.input.*` → `arcl_key`/`arcl_type`/`arcl_joypad`/`arcl_mouse`/`arcl_clear_input`, `vm.state.save/load` → named slots; `vm.wait_until`, `vm.act` and saving for `env.vm.stop`/`env.vm.resume` are built from several calls. The new service `vm.arcl.call {vm, tool, args}` (capability `vm.arcl`) calls any tool of the server, machine-specific ones too. `vm.app.run`, `vm.file.*`, `vm.abi.*`, recording and live play in the page are refused as unsupported for backend arcl. Details, and what a hub needs from `arcl_link` to join two machines, are in [docs/hub.md](docs/hub.md).
+
 ## Fonts
 
 A compatible font is built in. To see the original letter shapes, use a CGROM dumped from your own machine: put it at `games/cgrom.dat` for the apps, or give it with `--cgrom` on the command line.

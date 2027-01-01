@@ -122,6 +122,8 @@ target/release/xnr-hub --env demo ui
 
 使い方は [docs/hub.md](docs/hub.md) にあります。
 
+Hub の VM は、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp`)でも動かせます。`env.yaml` の VM に `backend: {kind: arcl, command: [...]}` を書くと、`vm.run_frames` は `arcl_run` に、`vm.screen.capture` は `arcl_screenshot` に、というように置き換わり、機種だけのツールは新しいサービス `vm.arcl.call`(権限 `vm.arcl`)で呼べます。書き方と対応表は [docs/hub.md](docs/hub.md) の「ARCL の機種をつなぐ」にあります。
+
 ## フォント
 
 互換フォントを内蔵しています。本物の文字の形で表示したいときは、ご自分の実機から取り出した CGROM を、アプリでは `games/cgrom.dat` に置き、コマンドラインでは `--cgrom` で指定します。
