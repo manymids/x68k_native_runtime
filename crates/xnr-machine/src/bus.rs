@@ -193,18 +193,37 @@ impl RamBus {
         (start + len <= self.ram.len()).then_some(start..start + len)
     }
 
-    fn read<const N: usize>(&mut self, address: GuestAddr) -> Result<[u8; N], BusError> {
-        let start = self.physical(address);
+    /// The bytes of an access wholly in RAM, as a read sees them (the
+    /// vectors of the IPL lie over the first 8 bytes after a reset).
+    fn ram_bytes<const N: usize>(&self, start: u32) -> Option<[u8; N]> {
+        let range = self.in_ram(start, N)?;
         let mut bytes = [0; N];
-        if let Some(range) = self.in_ram(start, N) {
-            bytes.copy_from_slice(&self.ram[range]);
+        bytes.copy_from_slice(&self.ram[range]);
+        // Only the first 8 bytes can be covered, so most reads skip the look.
+        if self.reset_overlay && start < 8 {
             for (index, byte) in (start..).zip(&mut bytes) {
                 if let Some(vector) = self.overlay_byte(index) {
                     *byte = vector;
                 }
             }
+        }
+        Some(bytes)
+    }
+
+    /// The word a read would give there, when it is wholly in RAM. A read of
+    /// RAM changes nothing, so the CPU can look at an opcode with this and not
+    /// read it twice.
+    pub fn ram_word(&self, address: GuestAddr) -> Option<u16> {
+        self.ram_bytes(self.physical(address))
+            .map(u16::from_be_bytes)
+    }
+
+    fn read<const N: usize>(&mut self, address: GuestAddr) -> Result<[u8; N], BusError> {
+        let start = self.physical(address);
+        if let Some(bytes) = self.ram_bytes(start) {
             return Ok(bytes);
         }
+        let mut bytes = [0; N];
         let place = self.whole(start, N as u32)?;
         for (index, byte) in (start..).zip(&mut bytes) {
             *byte = self.read_at(place, index);

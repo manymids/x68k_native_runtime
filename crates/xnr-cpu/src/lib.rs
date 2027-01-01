@@ -196,12 +196,16 @@ impl M68kCpu {
 
     pub fn step(&mut self, bus: &mut RamBus) -> RunExit {
         let level = bus.pending_interrupt().unwrap_or(0);
-        if let Some(call) = self.user_dos_call(bus, level) {
-            return RunExit::Gateway(call);
-        }
-        if let Some(cycles) = self.user_move_from_sr(bus, level) {
-            bus.advance_mfp(cycles);
-            return RunExit::Stepped { cycles };
+        if let Some(pc) = self.user_wide_pc(level) {
+            // Both looks below start from the opcode. In RAM it is read once.
+            let opcode = bus.ram_word(GuestAddr(pc & ADDRESS_LINES));
+            if let Some(call) = self.user_dos_call(bus, pc, opcode) {
+                return RunExit::Gateway(call);
+            }
+            if let Some(cycles) = self.user_move_from_sr(bus, pc, opcode) {
+                bus.advance_mfp(cycles);
+                return RunExit::Stepped { cycles };
+            }
         }
         self.core.set_irq(level);
         // C68k checks the interrupt at the start of a slice, before the next
@@ -261,22 +265,35 @@ impl M68kCpu {
         exit
     }
 
-    /// From the 68020 on, `$FF00` to `$FF7F` are cpSAVE and cpRESTORE of
-    /// coprocessor 7, which are privileged: in the user state the CPU takes the
-    /// privilege violation and not the F-line exception. Human68k for the
-    /// X68030 takes such a word as the DOS call it is, and so does this. The
-    /// call is the next instruction unless an interrupt comes first.
-    fn user_dos_call(&mut self, bus: &mut RamBus, level: u8) -> Option<GatewayCall> {
+    /// The PC, when the two looks for the user state of a wide model apply:
+    /// a wide model, the user state, no interrupt to take, not stopped, and an
+    /// even PC. Neither look changes anything when it gives nothing, so the
+    /// second sees the same as the first.
+    fn user_wide_pc(&self, level: u8) -> Option<u32> {
         let sr = self.core.get_sr();
         let masked = level <= ((sr >> 8) & 7) as u8 && level != 7;
         if !self.model.is_wide() || sr & 0x2000 != 0 || !masked || self.core.is_stopped() {
             return None;
         }
         let pc = self.core.pc;
-        if pc & 1 != 0 {
-            return None;
-        }
-        let opcode = bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?;
+        (pc & 1 == 0).then_some(pc)
+    }
+
+    /// From the 68020 on, `$FF00` to `$FF7F` are cpSAVE and cpRESTORE of
+    /// coprocessor 7, which are privileged: in the user state the CPU takes the
+    /// privilege violation and not the F-line exception. Human68k for the
+    /// X68030 takes such a word as the DOS call it is, and so does this. The
+    /// call is the next instruction unless an interrupt comes first.
+    fn user_dos_call(
+        &mut self,
+        bus: &mut RamBus,
+        pc: u32,
+        opcode: Option<u16>,
+    ) -> Option<GatewayCall> {
+        let opcode = match opcode {
+            Some(opcode) => opcode,
+            None => bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?,
+        };
         if opcode & 0xFF80 != 0xFF00 {
             return None;
         }
@@ -289,17 +306,12 @@ impl M68kCpu {
     /// X68000 use it in the user state, and a wide model runs it here as the
     /// 68000 does, for them to go on. A form that this does not know goes to
     /// the core, which takes the privilege violation.
-    fn user_move_from_sr(&mut self, bus: &mut RamBus, level: u8) -> Option<i32> {
+    fn user_move_from_sr(&mut self, bus: &mut RamBus, pc: u32, opcode: Option<u16>) -> Option<i32> {
         let sr = self.core.get_sr();
-        let masked = level <= ((sr >> 8) & 7) as u8 && level != 7;
-        if !self.model.is_wide() || sr & 0x2000 != 0 || !masked || self.core.is_stopped() {
-            return None;
-        }
-        let pc = self.core.pc;
-        if pc & 1 != 0 {
-            return None;
-        }
-        let opcode = bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?;
+        let opcode = match opcode {
+            Some(opcode) => opcode,
+            None => bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?,
+        };
         if opcode & 0xFFC0 != 0x40C0 {
             return None;
         }
