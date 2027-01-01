@@ -101,14 +101,6 @@ impl RamBus {
         }
         let tenths = self.clock_rem + i64::from(cycles) * 10;
         let clock = i64::from(self.clock_mhz);
-        // A step is a few cycles, so the sum nearly always fits in 32 bits,
-        // where a division costs the host less. The result is the same.
-        if let (Ok(small), Ok(by)) = (u32::try_from(tenths), u32::try_from(clock)) {
-            if by != 0 {
-                self.clock_rem = i64::from(small % by);
-                return self.pass((small / by) as i32);
-            }
-        }
         self.clock_rem = tenths % clock;
         self.pass((tenths / clock) as i32);
     }
