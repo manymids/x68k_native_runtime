@@ -42,7 +42,7 @@ xnr-hub --env demo stop        # VM を保存して終える
 
 ## ARCL の機種をつなぐ
 
-- `env.yaml` の VM に `backend` を書くと、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp` など)を子プロセスとして標準入出力で起動し、その VM を動かします。`backend` を書かない VM は今までどおり `xnr worker` です。`profile` は必須のままですが、ARCL の VM では使いません(`memory_mb` `clock_mhz` `writable` `shared_mounts` は書けません。機械の中身はコマンドラインで決まります)。
+- `env.yaml` の VM に `backend` を書くと、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp` など)を子プロセスとして標準入出力で起動し、その VM を動かします。`backend` を書かない VM は今までどおり `xnr worker` です。`profile` は VM ごとに機能(メモリ)と操作の段階(`x68k-ext-lab` だけが XNRSVC を使える)を決めるものなので、必須のまま残しています。ARCL の VM では X68000 の `profile` は効かず、機能と操作の段階はサーバーのコマンドライン(`--mcp-layers` の層、`--allow-write` など)で決まります。`env.vm.start` の答えにその機械の `machine` と使えるツールの一覧が出ます(`memory_mb` `clock_mhz` `writable` `shared_mounts` は書けません)。
 
   ```yaml
   vms:
@@ -77,7 +77,7 @@ xnr-hub --env demo stop        # VM を保存して終える
   | `vm.wait_until` | Hub 側で組み立て | `console_match` と `text` が 1 つだけなら `arcl_run {text_match}` に任せます(その前に今のコンソールも見ます)。`still` `screen_stable` `changed` と条件の並び(`vm.act` の `until`)は、数フレームずつ進めて `arcl_screenshot` を比べます。`still` は 2 枚の絵を行き来するだけ(点滅するカーソル)なら止まっているとみなし、`screen_stable` は 1 点も変わらないことを求めます。`ready`(キー待ち)は ARCL からは分からないので、並びの中では成り立たず、単独では断ります。`virtual_cycles` も断ります。仮想時間の `timeout` は fps でフレーム数にします |
   | `vm.act` | 上の組み合わせ | `worker.mark` と `worker.text`(新しく出た行)は、Hub が `arcl_console_read` の差分で作ります |
   | 保存と再開(`env.vm.stop` / `env.vm.resume`、30 秒止まったとき) | `arcl_save_state {slot: "xnr-hub-auto"}` | サーバーが応答の `path` で言うファイルを Hub が読み、自動保存のファイルに入れます。再開では新しいサーバーに `xnr-hub-resume` を一度保存させてそのファイルの場所を知り、中身を保存しておいた状態で書き換えてから `arcl_load_state` します。`path` を返さないサーバー、別のコンピューターのサーバーでは、保存できない理由を示して断ります(`xnr-hub stop` は `--force` が要ります)。スロットのファイルのほかに付属のファイルを持つサーバー(openMSX の `.arclpic`)では、再開の直後の 1 枚目の絵が違うことがあります |
-  | `vm.arcl.call {tool, args}` | 任意の `tools/call` | 新しいサービスです(権限 `vm.arcl`、`vm.*` に含まれます)。そのサーバーのツールを名前で呼び、応答の payload を `result` に、絵を画像として返します。`towns_ym2612`、`pc98_gdc`、`x68k_calls`、`arcl_step`、`arcl_breakpoint` など、Hub にサービスの無いものはこれで使います。機械を進めたり戻したりすることがあるので、`vm.state.load` と同じく他の人やジョブが進めている間は断ります。worker の VM では断ります |
+  | `vm.arcl.call {tool, args}` | 任意の `tools/call` | 新しいサービスです(権限 `vm.arcl`。メモリへの書き込みを含むサーバーのどのツールにも届くので、`vm.*` には含まれません。使う env は `capabilities_allowed` に `vm.arcl` を名前で書きます。`*` だけはすべてを許します)。そのサーバーのツールを名前で呼び、応答の payload を `result` に、絵を画像として返します。`towns_ym2612`、`pc98_gdc`、`x68k_calls`、`arcl_step`、`arcl_breakpoint` など、Hub にサービスの無いものはこれで使います。機械を進めたり戻したりすることがあるので、`vm.state.load` と同じく他の人やジョブが進めている間は断ります。worker の VM では断ります |
 
 - ARCL に対応するものが無いサービスは、理由を付けて「unsupported for backend arcl」と断り、VM はそのまま続けられます: `vm.app.run`(何を動かすかは `command` で決まります。`arcl_mount` や `arcl_command` を持つサーバーでは `vm.arcl.call` で)、`vm.file.list/read/write`、`vm.abi.trace/coverage`(`vm.arcl.call` で `x68k_calls` など)、記録と再生、ページで人が遊ぶこと(等速の絵と音の流れは ARCL に無いため)。ページの画面は `vm.screen.capture` で見ます。
 - 機械どうしの接続(ARCL 12.12 `arcl_link`)はまだ使いません。Hub がつなぐときは、片方の VM を 1 切れ進めるたびに `arcl_link {action: "recv"}` で出てきたバイトを取り、もう片方の次の切れの前に `arcl_link {action: "send"}` で渡します。そのために `arcl_link` に要るのは、ポートの一覧(`list`: `name` `kind` `open`)、時間を進めずにゲストが送ったバイトを取り出せること(`recv`、`max_bytes`)、送ったバイトが時間を進めたときにゲストから読めること(`send`)、ポートの状態(`status`: 溜まっているバイト数など)、それに `features` の `"link"` です。入れる場所は `crates/xnr-hub/src/arcl.rs` の `link_hook` と `run` の中の「ARCL v0.6 12.12 hook」です。

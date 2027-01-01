@@ -13,6 +13,11 @@ use serde_json::{Map, Value};
 use crate::id::{Capability, EnvId, VmId};
 use crate::SCHEMA_VERSION;
 
+/// Capabilities that a trailing wildcard such as `vm.*` does not grant; an env
+/// names them itself. `vm.arcl` reaches every tool of an ARCL server (memory
+/// writes included), so an env that grants `vm.*` does not get it by accident.
+pub const EXPLICIT_ONLY_CAPABILITIES: &[&str] = &["vm.arcl"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VmProfile {
     #[serde(rename = "x68k-10mhz-base")]
@@ -393,8 +398,11 @@ impl EnvPolicy {
 
     /// Checks whether a required capability is granted by `capabilities_allowed`.
     /// Supports trailing wildcard segments such as `vm.*` matching `vm.exec`.
+    /// A capability in [`EXPLICIT_ONLY_CAPABILITIES`] is not covered by such a
+    /// wildcard (only by itself, or by `*` alone).
     pub fn allows_capability(&self, required: &Capability) -> bool {
         let req_parts: Vec<&str> = required.as_str().split('.').collect();
+        let explicit_only = EXPLICIT_ONLY_CAPABILITIES.contains(&required.as_str());
         self.capabilities_allowed.iter().any(|allowed| {
             let allow_parts: Vec<&str> = allowed.as_str().split('.').collect();
             if allow_parts.len() == 1 && allow_parts[0] == "*" {
@@ -402,7 +410,7 @@ impl EnvPolicy {
             }
             for (i, seg) in allow_parts.iter().enumerate() {
                 if *seg == "*" && i + 1 == allow_parts.len() {
-                    return req_parts.len() >= allow_parts.len();
+                    return !explicit_only && req_parts.len() >= allow_parts.len();
                 }
                 if req_parts.get(i) != Some(seg) {
                     return false;

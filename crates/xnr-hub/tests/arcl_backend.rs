@@ -113,7 +113,7 @@ fn environment(name: &str, vms: Value) -> PathBuf {
         "default_profile": "x68k-10mhz-base",
         "limits": {"max_vms": 4, "job_timeout_seconds": 60, "macro_timeout_seconds": 15,
                    "max_artifact_bytes": 16777216, "max_bus_messages": 64},
-        "capabilities_allowed": ["env.*", "vm.*", "job.*"],
+        "capabilities_allowed": ["env.*", "vm.*", "vm.arcl", "job.*"],
         "vms": vms,
     });
     fs::write(base.join("env.yaml"), env.to_string()).unwrap();

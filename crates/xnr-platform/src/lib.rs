@@ -256,6 +256,8 @@ vms:
         assert!(policy.allows_capability(&Capability::new("vm.exec").unwrap()));
         assert!(policy.allows_capability(&Capability::new("vm.observe").unwrap()));
         assert!(!policy.allows_capability(&Capability::new("host.build").unwrap()));
+        // `vm.arcl` is not covered by `vm.*`; an env names it itself.
+        assert!(!policy.allows_capability(&Capability::new("vm.arcl").unwrap()));
 
         assert!(policy.resolve_under_workspace("vms/vm-a/work").is_ok());
         assert!(policy.resolve_under_workspace("../outside").is_err());

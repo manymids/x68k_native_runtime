@@ -122,7 +122,7 @@ target/release/xnr-hub --env demo ui
 
 使い方は [docs/hub.md](docs/hub.md) にあります。
 
-Hub の VM は、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp`)でも動かせます。`env.yaml` の VM に `backend: {kind: arcl, command: [...]}` を書くと、`vm.run_frames` は `arcl_run` に、`vm.screen.capture` は `arcl_screenshot` に、というように置き換わり、機種だけのツールは新しいサービス `vm.arcl.call`(権限 `vm.arcl`)で呼べます。書き方と対応表は [docs/hub.md](docs/hub.md) の「ARCL の機種をつなぐ」にあります。
+Hub の VM は、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp`)でも動かせます。`env.yaml` の VM に `backend: {kind: arcl, command: [...]}` を書くと、`vm.run_frames` は `arcl_run` に、`vm.screen.capture` は `arcl_screenshot` に、というように置き換わり、機種だけのツールは新しいサービス `vm.arcl.call`(権限 `vm.arcl`。`vm.*` には含まれないので、env に名前で書きます)で呼べます。書き方と対応表は [docs/hub.md](docs/hub.md) の「ARCL の機種をつなぐ」にあります。
 
 ## フォント
 
