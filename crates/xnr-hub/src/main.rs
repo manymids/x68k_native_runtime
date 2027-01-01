@@ -5,6 +5,7 @@
 //! one start it if there is none.
 
 mod act;
+mod arcl;
 mod autosave;
 mod bus;
 mod daemon;

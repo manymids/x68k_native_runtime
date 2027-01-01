@@ -665,6 +665,22 @@ pub fn builtin_contracts() -> Vec<ServiceContract> {
             vm_output.clone(),
         ),
         make(
+            "vm.arcl.call",
+            "Call a tool of the ARCL v0.6 server behind a VM whose backend is arcl, as that server has it (also the machine-specific ones, such as towns_ym2612 or pc98_gdc). What the tool does to the machine is not seen by the hub's other services until their next call",
+            ServiceTarget::Vm,
+            ExecutionMode::Sync,
+            true,
+            &["vm.arcl"],
+            vm_input(
+                props(json!({
+                    "tool": {"type": "string", "minLength": 1, "description": "A name from the server's tools/list, e.g. arcl_status or msx_vdp"},
+                    "args": {"type": "object", "description": "The arguments of the tool (default {})"}
+                })),
+                &["tool"],
+            ),
+            vm_output.clone(),
+        ),
+        make(
             "vm.abi.trace",
             "Read HLE DOS/IOCS/FE call trace from xnr-observe",
             ServiceTarget::Vm,

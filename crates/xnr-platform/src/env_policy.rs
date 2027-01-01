@@ -104,6 +104,48 @@ pub struct VmSpec {
     /// Only for machines that `env.vm.create` made, as it copies the disks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<SoftwareSpec>,
+    /// What runs the machine: an `xnr worker` (the default), or any ARCL v0.6
+    /// MCP server that the hub starts as a child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<VmBackend>,
+}
+
+/// The kind of [`VmBackend`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendKind {
+    /// `xnr worker`, as the hub has always started it.
+    Worker,
+    /// An ARCL v0.6 MCP server on standard input and output.
+    Arcl,
+}
+
+/// How the hub starts the program behind a VM. In `command`, `cwd` and the
+/// values of `env`, `{work}` is the VM's work folder, `{out}` its folder of
+/// snapshots and `{vm}` its id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VmBackend {
+    pub kind: BackendKind,
+    /// The program and its arguments; for `arcl` only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// The folder it runs in: absolute, or from the VM's work folder on (the
+    /// default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Added to the environment of the hub.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+impl VmSpec {
+    /// The ARCL server behind the machine, if that is what runs it.
+    pub fn arcl(&self) -> Option<&VmBackend> {
+        self.backend
+            .as_ref()
+            .filter(|backend| backend.kind == BackendKind::Arcl)
+    }
 }
 
 impl VmSpec {
@@ -291,6 +333,41 @@ impl EnvPolicy {
             return Err(PolicyError::InvalidVmParameter(
                 "a machine has the drives A: to D:, so there is no room for all shared_mounts",
             ));
+        }
+        if let Some(backend) = &vm.backend {
+            match backend.kind {
+                BackendKind::Worker if !backend.command.is_empty() => {
+                    return Err(PolicyError::InvalidVmParameter(
+                        "a backend of kind worker takes no command",
+                    ))
+                }
+                BackendKind::Arcl if backend.command.first().is_none_or(|one| one.is_empty()) => {
+                    return Err(PolicyError::InvalidVmParameter(
+                        "a backend of kind arcl needs a command: the program and its arguments",
+                    ))
+                }
+                BackendKind::Arcl
+                    if vm.memory_mb.is_some()
+                        || vm.clock_mhz.is_some()
+                        || vm.writable.is_some()
+                        || !vm.shared_mounts.is_empty()
+                        || vm.software.is_some() =>
+                {
+                    return Err(PolicyError::InvalidVmParameter(
+                        "memory_mb, clock_mhz, writable, shared_mounts and software are for an xnr worker; the command line of an arcl backend says what its machine is",
+                    ))
+                }
+                _ => {}
+            }
+            let names = backend.env.keys();
+            if names
+                .into_iter()
+                .any(|name| name.is_empty() || name.contains(['=', '\0']))
+            {
+                return Err(PolicyError::InvalidVmParameter(
+                    "a name in the env of a backend is empty or has = in it",
+                ));
+            }
         }
         let Some(software) = &vm.software else {
             return Ok(());
