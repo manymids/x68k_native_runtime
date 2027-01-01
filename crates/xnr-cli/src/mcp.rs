@@ -550,6 +550,9 @@ struct Machine<'a> {
     /// what the machine looks for.
     stops: Vec<(u64, &'static str, Stop)>,
     last_stop: u64,
+    /// The hit that stopped free running (ARCL v0.6 12.3), told by
+    /// `arcl_status` and `arcl_pause` until the machine goes on again.
+    stopped_by: Option<Value>,
     recent: Rc<RefCell<Recent>>,
     ear: Option<(Synth, Vec<[i16; 2]>)>,
 }
@@ -599,6 +602,7 @@ impl<'a> Machine<'a> {
             held: keys::Held::default(),
             stops: Vec::new(),
             last_stop: 0,
+            stopped_by: None,
             recent,
             ear: None,
         }
@@ -632,11 +636,28 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// One frame of a machine that goes on by itself.
+    /// One frame of a machine that goes on by itself. ARCL v0.6 12.3: a
+    /// breakpoint or watchpoint hit while free running stops the machine
+    /// like a debugger, and `arcl_status` and `arcl_pause` say what it hit.
     fn go_on(&mut self) {
-        if let Err(end) = self.running.frame(&self.control) {
-            self.end = Some(end);
-            self.pace = None;
+        let hit = if self.stops.is_empty() {
+            self.running.frame(&self.control).map(|()| None)
+        } else {
+            let stops: Vec<_> = self.stops.iter().map(|(.., stop)| stop.clone()).collect();
+            self.running.frame_until(&stops, &self.control)
+        };
+        match hit {
+            Err(end) => {
+                self.end = Some(end);
+                self.pace = None;
+            }
+            Ok(Some(hit)) => {
+                let said = self.hit(&hit);
+                self.stopped_by = Some(said);
+                self.pace = None;
+                return;
+            }
+            Ok(None) => {}
         }
         let elapsed = self.running.elapsed();
         if let Some(pace) = &mut self.pace {
@@ -646,6 +667,7 @@ impl<'a> Machine<'a> {
 
     fn run(&mut self, server: &mut Server, frames: u64, text: Option<&str>, stops: bool) -> Went {
         self.pace = None;
+        self.stopped_by = None;
         let from = self.frame();
         let mut more = Body::new();
         // Only what comes after the call is looked for (12.3): a line with
@@ -782,13 +804,25 @@ impl<'a> Machine<'a> {
         let word = |name: &str| arguments.get(name).and_then(Value::as_str);
         let place = |name: &str| arguments.get(name).and_then(address);
         match name {
-            "arcl_status" => Ok(self.status(server)),
+            "arcl_status" => {
+                let mut said = self.status(server);
+                if let Some(hit) = &self.stopped_by {
+                    said.insert("break".to_string(), hit.clone());
+                }
+                Ok(said)
+            }
             "arcl_pause" => {
                 self.pace = None;
-                Ok(Body::new())
+                let mut said = Body::new();
+                if let Some(hit) = &self.stopped_by {
+                    said.insert("stop_reason".to_string(), "breakpoint".into());
+                    said.insert("break".to_string(), hit.clone());
+                }
+                Ok(said)
             }
             "arcl_resume" => {
                 self.alive()?;
+                self.stopped_by = None;
                 self.pace.get_or_insert_with(Pace::new);
                 Ok(Body::new())
             }
@@ -968,6 +1002,7 @@ impl<'a> Machine<'a> {
             "arcl_step" => {
                 self.alive()?;
                 self.pace = None;
+                self.stopped_by = None;
                 let (from, count) = (self.frame(), number("count").unwrap_or(1));
                 let (mut steps, mut reason) = (0, "step");
                 while steps < count {

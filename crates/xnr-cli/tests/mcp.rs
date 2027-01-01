@@ -986,6 +986,46 @@ fn it_goes_on_by_itself_between_resume_and_pause() {
 }
 
 #[test]
+fn a_hit_stops_it_going_on_by_itself() {
+    let place = Place::new("resume-stop");
+    let mut client = place.client(&[], "KEYS.X");
+    let key = format!(
+        "0x{}",
+        keys().address("key").to_lowercase().trim_start_matches('0')
+    );
+    client.run(5);
+    let add = json!({"action": "add", "type": "write", "address": key, "length": 4});
+    assert_eq!(client.tool("arcl_breakpoint", add)["id"], 1);
+    client.tool("arcl_key", json!({"key": "a", "action": "press"}));
+    assert_eq!(client.tool("arcl_resume", json!({}))["state"], "running");
+    let began = Instant::now();
+    // ARCL v0.6 12.3: a hit while free running stops the machine.
+    let status = loop {
+        let status = client.tool("arcl_status", json!({}));
+        if status["state"] == "paused" {
+            break status;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status["running"], false);
+    let hit = &status["break"];
+    assert_eq!((&hit["id"], &hit["type"]), (&json!(1), &json!("write")));
+    assert_eq!(hit["value"], "0x61");
+    let frame = status["frame"].as_u64().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let paused = client.tool("arcl_pause", json!({}));
+    assert_eq!(paused["frame"].as_u64().unwrap(), frame);
+    assert_eq!(
+        (&paused["stop_reason"], &paused["break"]),
+        (&json!("breakpoint"), hit)
+    );
+    // Going on again forgets it.
+    client.tool("arcl_run", json!({}));
+    assert!(client.tool("arcl_status", json!({})).get("break").is_none());
+}
+
+#[test]
 fn a_wrong_start_is_refused_before_anything_is_said() {
     let place = Place::new("start");
     for (options, program) in [

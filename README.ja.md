@@ -108,7 +108,8 @@ target/release/xnr shell --drive tests/guest/hello
 - どの応答にも `machine`(`x68k`)、`frame`、`state`(`paused` か `running`)、`running` が付きます。プログラムが終わったときは `paused` で `ended: true` です。失敗は `isError` で `{"error": {"code", "message"}}`。仕様のコードのほか、終わったプログラムには `ended` を使います。
 - 番地は整数か、`0x`・`$`・末尾 `h` の付いた 16 進文字列です。`arcl_key`・`arcl_joypad`・`arcl_mouse` の tap は `frames`(既定 1)ちょうど進めます。
 - キー名は大文字小文字を区別せず、小文字で返します。共通名は `a`〜`z` `0`〜`9` `f1`〜`f10` `return`(`enter`)`space` `escape`(`esc`)`backspace`(`bs`)`tab` `shift` `ctrl` `up` `down` `left` `right` `home` `insert`(`ins`)`delete`(`del`)`minus` `comma` `period` `slash` `semicolon` `colon` `at` `leftbracket` `rightbracket` `backslash`(`yen`)`caret` `underscore`。X68000 には `=` のキーがありません(`equal` は受け付けず、`arcl_type` は `=` を SHIFT と `-` で打ちます)。X68000 だけのキー: `kana` `romaji` `code` `capslock` `hiragana` `zenkaku` `xf1`〜`xf5` `undo` `help` `clr` `rollup`(`pagedown`)`rolldown`(`pageup`)`break` `copy` `symbol` `register` `opt1` `opt2` `lshift` `rshift` `lctrl` `rctrl` `kp0`〜`kp9` `kp_enter` `kp_plus` `kp_minus` `kp_multiply` `kp_divide` `kp_equals` `kp_comma` `kp_period`。ジョイパッドのボタンは `up` `down` `left` `right` `a` `b`(ポート 0 と 1)。
-- ブレークポイントは `exec`、`write`(メインメモリのバイトが変わったとき)、`read` と `access`(プロセッサ自身の読み書き)。`arcl_disasm` はまだありません。
+- ブレークポイントは `exec`、`write`(メインメモリのバイトが変わったとき)、`read` と `access`(プロセッサ自身の読み書き)。`arcl_disasm` はまだありません。`arcl_run` が止まるのは `until_break` を付けたときだけです。連続実行(`arcl_resume`)中はデバッガと同じくいつでも止まり、そのあと `arcl_status` と `arcl_pause` の応答に `break` が入ります。レジスタ値は番地と同じく `"0x"` の 16 進文字列で返します。
+- 命中位置の精度(ARCL v0.6 12.10): `exec` はその番地の命令を実行する前に止まります。`write` はメインメモリのバイトを別の値にした命令(またはその中の転送)の後で見つけ、`pc` はその命令の先頭です。同じ値をもう一度書いても見えず、XNR が自分で答える DOS・IOCS の 1 回の呼び出しの中で元に戻った変化も見えません。`read` と `access` はプロセッサ自身のアクセスだけを見ます。DMA コントローラのアクセスと、XNR が自分で答える DOS・IOCS の呼び出しの中のアクセスは見えません。命令の先頭から 14 バイト以内か、次の命令の先頭から 4 バイト以内のワード読み出しは命令のフェッチ(68000 のプリフェッチ)とみなして数えないので、自分のすぐ先のコードを読むプログラムの読み出しは見えません。
 
 ### 複数の VM と LLM
 
