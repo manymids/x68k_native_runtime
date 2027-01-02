@@ -5,14 +5,14 @@
 //! cache and ATC hits, no change/use stalls and aligned operands; branches
 //! take the "not predicted" column, because no branch cache is modeled. The
 //! base value of each opcode word is in `um060_cycles.bin`, written by
-//! `tools/m68060/gen_m60_cycles.py` of XNR from the handler names of Kato's
+//! `tools/m68060/gen_m60_cycles.py` of XNR from the handler names of manymids's
 //! Musashi060. What only execution shows is added here: the full-format
 //! extension word, branches taken, the number of MOVEM registers, a bit field
 //! over five bytes, the control register of MOVEC, CINV/CPUSH, the FPU and
 //! the exceptions (table 10-26, which includes the instruction's own time).
 //!
 //! This file and `um060_cycles.bin` are derived from goose_sharp_x68000
-//! (Kato, GPL-2.0-or-later) and are under the GPL-3.0-or-later of XNR.
+//! (manymids, GPL-2.0-or-later) and are under the GPL-3.0-or-later of XNR.
 
 use super::cpu::CpuCore;
 use super::types::CpuType;

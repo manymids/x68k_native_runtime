@@ -4,7 +4,7 @@
 //! exception, and what the frame holds.
 //!
 //! The decoding follows the 68060 extension of Musashi 4.60 in
-//! windows_x68k_mcp (`m68k060_fpu.h`, `m68ki_060_fpu_disabled`, by Kato,
+//! windows_x68k_mcp (`m68k060_fpu.h`, `m68ki_060_fpu_disabled`, by manymids,
 //! GPL-2.0-or-later, cross-checked there against Hatari's fpp.c and
 //! MC68060UM 8.2.4). This file is a Rust rewrite of it and is under the
 //! GPL-3.0-or-later of XNR.
