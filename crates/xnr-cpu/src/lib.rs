@@ -1298,7 +1298,10 @@ mod tests {
             cpu.set_a(0, 0x3000);
             cpu.set_d(0, 2);
             let exit = cpu.step(&mut bus);
-            assert!(matches!(exit, RunExit::Stepped { .. }), "{model:?} {exit:?}");
+            assert!(
+                matches!(exit, RunExit::Stepped { .. }),
+                "{model:?} {exit:?}"
+            );
             assert_eq!(cpu.regs().sr & 0x1F, 0x09, "{model:?}");
             assert_eq!(cpu.regs().d[0], 1, "{model:?}");
         }
