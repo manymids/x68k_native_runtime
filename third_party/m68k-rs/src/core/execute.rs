@@ -87,6 +87,7 @@ impl CpuCore {
         // Main execution loop
         while self.cycles_remaining > 0 {
             self.instruction_exception_vector = None;
+            self.um060_extra = 0;
             bus.begin_instruction_fetches();
             // Save previous PC
             self.ppc = self.pc;
@@ -784,6 +785,7 @@ impl CpuCore {
         }
 
         self.instruction_exception_vector = None;
+        self.um060_extra = 0;
         bus.begin_instruction_fetches();
         self.ppc = self.pc;
         self.dar_save = self.dar;
@@ -939,6 +941,7 @@ impl CpuCore {
         }
 
         self.instruction_exception_vector = None;
+        self.um060_extra = 0;
         bus.begin_instruction_fetches();
         self.ppc = self.pc;
         self.dar_save = self.dar;

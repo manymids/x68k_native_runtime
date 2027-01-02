@@ -194,6 +194,14 @@ pub struct CpuCore {
     /// bit-field executor, consumed by the 020 timing model on retirement.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) bitfield_mem_wide_span: bool,
+    /// XNR: what the 68060 instruction being timed adds to its table value
+    /// (MC68060UM section 10): a full-format extension word. Cleared before
+    /// every opcode fetch.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) um060_extra: i32,
+    /// XNR: the first extension word of the 68060 instruction being timed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) um060_w1: u16,
     /// Vector number of the most recent exception entry (trap, fault, or
     /// interrupt -- everything routed through `jump_vector`), for the
     /// host debugger's exception catchpoints. Polled and cleared by the
@@ -547,6 +555,8 @@ impl CpuCore {
             exception_processing: false,
             instruction_exception_vector: None,
             bitfield_mem_wide_span: false,
+            um060_extra: 0,
+            um060_w1: 0,
             last_exception_vector: None,
             has_pmmu: false,
             pmmu_enabled: false,

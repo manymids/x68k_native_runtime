@@ -14,6 +14,11 @@
 //! opcode-word decode can see (pessimism under-pairs; it never over-pairs).
 //! The per-instruction constants are estimates for pipeline effects that the
 //! opcode classification alone cannot derive.
+//!
+//! XNR: the 68060 is timed by the tables of MC68060UM section 10 instead
+//! (`timing_um060.rs`). The pipelined model stays here, unused, so that the
+//! classification this module also gives keeps its upstream form.
+#![allow(dead_code)]
 
 use super::cpu::CpuCore;
 use std::sync::OnceLock;
@@ -750,7 +755,8 @@ impl CpuCore {
             super::types::CpuType::M68EC020 | super::types::CpuType::M68020 => {
                 self.cycles_020(raw, fetch_cached)
             }
-            super::types::CpuType::M68060 => self.cycles_060(raw, fetch_cached),
+            // XNR: the tables of MC68060UM section 10 (timing_um060.rs).
+            super::types::CpuType::M68060 => self.cycles_um060(),
             _ => self.scale_cycles_for_cpu_type(raw),
         }
     }

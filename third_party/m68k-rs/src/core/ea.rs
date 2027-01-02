@@ -209,6 +209,11 @@ impl CpuCore {
 
         // 68020+ full extension word format
         if (ext & 0x0100) != 0 && self.is_020_plus() {
+            // XNR: MC68060UM table 10-5, a full format adds 1 and memory
+            // indirection 2 more.
+            if self.cpu_type == super::types::CpuType::M68060 {
+                self.um060_extra += if ext & 7 != 0 { 3 } else { 1 };
+            }
             self.compute_full_index(base, ext, idx_val, bus)
         } else {
             // Brief format
@@ -316,6 +321,7 @@ impl CpuCore {
         }
         match bus.try_read_immediate_word(addr) {
             Ok(v) => {
+                self.note_um060_word(v);
                 self.pc = self.pc.wrapping_add(2);
                 v
             }

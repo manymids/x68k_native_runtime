@@ -718,6 +718,10 @@ impl CpuCore {
 
     /// Get cycles for exception processing.
     fn exception_cycles(&self, vector: u32) -> i32 {
+        // XNR: the 68060 by MC68060UM table 10-26.
+        if self.cpu_type == super::types::CpuType::M68060 {
+            return super::timing_um060::exception_cycles_060(vector);
+        }
         match vector {
             vector::RESET_SSP | vector::RESET_PC => 40,
             vector::BUS_ERROR | vector::ADDRESS_ERROR => 50,
