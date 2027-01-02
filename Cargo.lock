@@ -71,7 +71,6 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "m68k"
 version = "0.8.3"
-source = "git+https://github.com/benletchford/m68k-rs?rev=540b6e070afa663d3d1e3094c433ff504e0537e8#540b6e070afa663d3d1e3094c433ff504e0537e8"
 dependencies = [
  "serde",
 ]

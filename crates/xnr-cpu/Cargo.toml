@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-m68k = { git = "https://github.com/benletchford/m68k-rs", rev = "540b6e070afa663d3d1e3094c433ff504e0537e8", features = ["serde"] }
+m68k = { path = "../../third_party/m68k-rs", features = ["serde"] }
 serde_json = "1"
 xnr-machine = { path = "../xnr-machine" }
 xnr-types = { path = "../xnr-types" }

@@ -28,7 +28,10 @@ def collect():
         ["cargo", "metadata", "--locked", "--format-version", "1"], cwd=ROOT))
     parts = [__doc__.split("\n\n")[2].strip() + "\n\nMade by tools/licenses.py from Cargo.lock.\n"]
     for package in sorted(metadata["packages"], key=lambda package: (package["name"], package["version"])):
-        if package["source"] is None:
+        # Crates of the workspace have no source. The copy of m68k-rs under
+        # third_party/ is a crate from outside too, and its license goes in.
+        kept = os.path.join(ROOT, "third_party") + os.sep
+        if package["source"] is None and not package["manifest_path"].startswith(kept):
             continue
         folder = os.path.dirname(package["manifest_path"])
         mit, more = texts(folder)
