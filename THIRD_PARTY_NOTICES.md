@@ -59,7 +59,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### 2.1 The 68060 extension of Musashi — GPL-2.0-or-later
 
-- Derived into: `third_party/m68k-rs/src/core/fline_060.rs` and the 68060
+- Derived into: `third_party/m68k-rs/src/core/fline_060.rs`, the FPU and the
+  MMU of a 060turbo (`fpu060.rs`, `mmu060.rs`, `rmw060.rs`) and the 68060
   branches that XNR-CHANGES.md lists (which FPU words take which exception,
   RTE, the address error frame, CHK, CAS, the TTRs and TC.DWO of the MMU).
   These were written in Rust after comparing the two cores instruction by
@@ -78,13 +79,42 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### 2.2 goose_sharp_x68000 — GPL-2.0-or-later
 
 - Derived into: `third_party/m68k-rs/src/core/timing_um060.rs`,
-  `third_party/m68k-rs/src/core/um060_cycles.bin`, and the test tools in
-  `tools/m68060/` (`oracle/`, `t_m60.py`, `t_m60_fpu.py`, `gen_m60_cycles.py`,
-  `mc68060um_timing_notes.md`).
+  `third_party/m68k-rs/src/core/um060_cycles.bin`, the 060turbo FPU and MMU
+  (`fpu060.rs`, `fx80.rs`, `mmu060.rs`, rewritten in Rust from
+  `src/m60_fpu.goose`, `src/m40_softfloat.goose` and `src/m60_mmu.goose`), and
+  the test tools in `tools/m68060/` (`oracle/`, `t_m60.py`, `t_m60_fpu.py`,
+  `gen_m60_cycles.py`, `gen_rmw060.py`, `mc68060um_timing_notes.md`).
 - Source: <https://github.com/manymids/goose_sharp_x68000> (`tools/m30`,
-  `src/m60_ops.goose`, `src/m60_fpu.goose`), by the author of this repository.
+  `src/m60_ops.goose`, `src/m60_fpu.goose`, `src/m60_mmu.goose`,
+  `src/m40_softfloat.goose`), by the author of this repository.
   The cycle counts themselves are the tables of the MC68060 User's Manual
   (M68060UM/AD Rev. 1, 1994), section 10.
+
+### 2.3 SoftFloat Release 2a (derived parts, the 060turbo FPU only)
+
+- Derived into: `third_party/m68k-rs/src/core/fx80.rs`, used only by the FPU
+  of a 060turbo (`fpu060.rs`). No other model uses it: the 68881/68882/68040
+  arithmetic of m68k-rs is unchanged.
+- Its rounding (`round_pack`, `overflow`), the 68K NaN and the exception flags
+  follow the `SOFTFLOAT_68K` code of the SoftFloat in `fpu060_helper`
+  (QEMU / Hatari SoftFloat, derived from SoftFloat Release 2a by John R.
+  Hauser, under GPL-2.0-or-later and the SoftFloat-2a terms), by way of
+  goose_sharp_x68000's `src/m40_softfloat.goose`. Release 2b code is not
+  included.
+- As the SoftFloat-2a terms ask, the file says at its top that it is a
+  derivative work and carries this notice:
+
+  > This work is derived from the SoftFloat IEC/IEEE Floating-point Arithmetic
+  > Package, Release 2a, written by John R. Hauser. THIS SOFTWARE IS
+  > DISTRIBUTED AS IS, FOR FREE. Although reasonable effort has been made to
+  > avoid it, THIS SOFTWARE MAY CONTAIN FAULTS THAT WILL AT TIMES RESULT IN
+  > INCORRECT BEHAVIOR. USE OF THIS SOFTWARE IS RESTRICTED TO PERSONS AND
+  > ORGANIZATIONS WHO CAN AND WILL TAKE FULL RESPONSIBILITY FOR ANY AND ALL
+  > LOSSES, COSTS, OR OTHER PROBLEMS ARISING FROM ITS USE. Derivative works are
+  > acceptable, even for commercial purposes, so long as (1) they include
+  > prominent notice that the work is derivative, and (2) they include
+  > prominent notice akin to these four paragraphs for those parts of this code
+  > that are retained.
 
 ---
 

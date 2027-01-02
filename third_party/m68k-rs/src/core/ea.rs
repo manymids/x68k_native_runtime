@@ -256,12 +256,12 @@ impl CpuCore {
             if (i_is & 0x04) != 0 {
                 // Post-indexed
                 let intermediate = (base as i32).wrapping_add(bd) as u32;
-                let indirect = self.read_32(bus, intermediate) as i32;
+                let indirect = self.read_indirect(bus, intermediate) as i32;
                 indirect.wrapping_add(idx).wrapping_add(outer_disp) as u32
             } else {
                 // Pre-indexed
                 let intermediate = (base as i32).wrapping_add(bd).wrapping_add(idx) as u32;
-                let indirect = self.read_32(bus, intermediate) as i32;
+                let indirect = self.read_indirect(bus, intermediate) as i32;
                 indirect.wrapping_add(outer_disp) as u32
             }
         } else {
@@ -286,6 +286,16 @@ impl CpuCore {
         )
     }
 
+    /// The pointer of a memory indirect mode. XNR: on a 060turbo's MMU it is a
+    /// plain read, even in an instruction that reads and writes back.
+    fn read_indirect<B: AddressBus>(&mut self, bus: &mut B, a: u32) -> u32 {
+        let save = self.rmw060;
+        self.rmw060 = 0;
+        let v = self.read_32(bus, a);
+        self.rmw060 = save;
+        v
+    }
+
     /// Read immediate 16-bit value and advance PC.
     ///
     /// 68000 (prefetch-modeled): the word comes from the prefetch queue and
@@ -298,6 +308,9 @@ impl CpuCore {
         if (addr & 1) != 0 {
             self.trigger_address_error(bus, addr, false, true);
             return 0;
+        }
+        if self.turbo060() {
+            return self.fetch060(bus, 2) as u16;
         }
         if self.prefetch_enabled() {
             return self.read_imm_16_prefetched(bus);
@@ -360,6 +373,9 @@ impl CpuCore {
         if (addr & 1) != 0 {
             self.trigger_address_error(bus, addr, false, true);
             return 0;
+        }
+        if self.turbo060() {
+            return self.fetch060(bus, 4);
         }
         if self.prefetch_enabled() {
             // Two queue consumptions: high word first, each with its overlap
@@ -430,6 +446,13 @@ impl CpuCore {
             self.trigger_address_error_no_rollback(bus, addr, false, true);
             return 0;
         }
+        if self.turbo060() {
+            let op = self.fetch060(bus, 2) as u16;
+            if !self.faulted() {
+                self.set_rmw060(op);
+            }
+            return op;
+        }
         let mut addr = self.address(addr);
         if self.mmu_on() {
             match crate::mmu::translate_address(
@@ -473,7 +496,13 @@ impl CpuCore {
             }
             return self.consume_imm_16_no_prefetch(bus);
         }
-        self.read_imm_16(bus)
+        let op = self.read_imm_16(bus);
+        // XNR: how this instruction's data accesses read and write back on a
+        // 060turbo's MMU.
+        if self.turbo060() && !self.faulted() {
+            self.set_rmw060(op);
+        }
+        op
     }
 }
 

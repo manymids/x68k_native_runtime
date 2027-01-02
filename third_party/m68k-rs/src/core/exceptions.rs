@@ -265,7 +265,33 @@ impl CpuCore {
         // 4 internal clocks precede the trace frame's first stack write
         // (Moira execException TRACE: SYNC(4)).
         self.internal_cycles(4);
+        if self.turbo060() {
+            return self.exception_trace_turbo060(bus);
+        }
         self.take_group2_exception(bus, vector::TRACE)
+    }
+
+    /// XNR: the trace exception of a 060turbo: the vector is read before the
+    /// format 2 frame is pushed, and a fault there is an access error that
+    /// restarts the traced instruction.
+    fn exception_trace_turbo060<B: AddressBus>(&mut self, bus: &mut B) -> i32 {
+        let old_sr = self.get_sr();
+        self.set_s_flag(SFLAG_SET);
+        self.t1_flag = 0;
+        self.t0_flag = 0;
+        let target = self.read_32(bus, (vector::TRACE << 2).wrapping_add(self.vbr));
+        let ppc = self.ppc;
+        let pc = self.pc;
+        self.push_32(bus, ppc);
+        self.push_16(bus, 0x2000 | ((vector::TRACE as u16) << 2));
+        self.push_32(bus, pc);
+        self.push_16(bus, old_sr);
+        if self.faulted() {
+            self.end_faulted_instruction();
+            return self.exception_cycles(vector::BUS_ERROR);
+        }
+        self.jump_vector_to(bus, vector::TRACE, target);
+        self.exception_cycles(vector::TRACE)
     }
 
     /// Process address error exception.
@@ -647,6 +673,19 @@ impl CpuCore {
         // to bypass MMU translation during exception frame writes.
         self.exception_processing = true;
 
+        // XNR: Musashi060 takes an illegal instruction and the A/F-line
+        // exceptions with only the opcode read, so an access error of a
+        // 060turbo's frame restarts from the PC past the opcode.
+        if self.turbo060()
+            && self.exc_pc060.is_none()
+            && matches!(
+                vector,
+                vector::ILLEGAL_INSTRUCTION | vector::LINE_1010 | vector::LINE_1111
+            )
+        {
+            self.exc_pc060 = Some(self.ppc.wrapping_add(2));
+        }
+
         // Exception entry spends 4 internal clocks (vector number / state
         // capture) before the first stack write.
         self.internal_cycles(4);
@@ -688,6 +727,7 @@ impl CpuCore {
 
         // Done processing exception
         self.exception_processing = false;
+        self.exc_pc060 = None;
 
         self.exception_cycles(vector)
     }
@@ -799,6 +839,11 @@ impl CpuCore {
         let should_trace = t1_before || (t0_before && self.change_of_flow);
         // Reset change_of_flow flag after checking
         self.change_of_flow = false;
+        // XNR: on the 68060 an exception that the instruction took cancels
+        // its trace (Musashi060's m68ki_init_exception).
+        if self.is_060() && self.instruction_exception_vector.is_some() {
+            return false;
+        }
         should_trace
     }
 
@@ -813,8 +858,10 @@ impl CpuCore {
     ///
     /// This rewinds the PC to the trap instruction before taking the exception.
     pub fn take_aline_exception<B: AddressBus>(&mut self, bus: &mut B) -> i32 {
+        // Musashi060 has read only the opcode when it takes these.
+        let next = self.ppc.wrapping_add(2);
         self.pc = self.ppc; // Rewind PC to the trap instruction
-        self.take_exception(bus, vector::LINE_1010)
+        self.take_host_exception(bus, vector::LINE_1010, next)
     }
 
     /// Take F-line exception for an unhandled trap.
@@ -822,8 +869,10 @@ impl CpuCore {
     /// Call this after receiving `StepResult::FlineTrap` if you cannot handle the trap.
     /// This rewinds the PC and takes the real hardware exception (vector 11).
     pub fn take_fline_exception<B: AddressBus>(&mut self, bus: &mut B) -> i32 {
+        // Musashi060 has read only the opcode when it takes these.
+        let next = self.ppc.wrapping_add(2);
         self.pc = self.ppc; // Rewind PC to the trap instruction
-        self.take_exception(bus, vector::LINE_1111)
+        self.take_host_exception(bus, vector::LINE_1111, next)
     }
 
     /// Take TRAP #n exception for an unhandled trap.
@@ -835,7 +884,31 @@ impl CpuCore {
     /// instruction AFTER the TRAP, so we do NOT rewind PC here.
     pub fn take_trap_exception<B: AddressBus>(&mut self, bus: &mut B, trap_num: u8) -> i32 {
         // Don't rewind PC - TRAP stacks the NEXT instruction address
+        if self.turbo060() {
+            let c = self.trap(bus, trap_num);
+            if self.faulted() {
+                self.end_faulted_instruction();
+            }
+            return c;
+        }
         self.trap(bus, trap_num)
+    }
+
+    /// XNR: an exception that the host takes after the step returned. On a
+    /// 060turbo a write of its frame can fault on the MMU: the access error
+    /// then restarts from the PC past the opcode, as Musashi060 has it
+    /// (`next`), and the faulted instruction ends here.
+    fn take_host_exception<B: AddressBus>(&mut self, bus: &mut B, v: u32, next: u32) -> i32 {
+        if !self.turbo060() {
+            return self.take_exception(bus, v);
+        }
+        self.exc_pc060 = Some(next);
+        let c = self.take_exception(bus, v);
+        self.exc_pc060 = None;
+        if self.faulted() {
+            self.end_faulted_instruction();
+        }
+        c
     }
 
     /// Take BKPT exception for an unhandled breakpoint.
@@ -843,8 +916,10 @@ impl CpuCore {
     /// Call this after receiving `StepResult::Breakpoint` if you cannot handle it.
     /// This rewinds the PC and takes the illegal instruction exception (vector 4).
     pub fn take_bkpt_exception<B: AddressBus>(&mut self, bus: &mut B) -> i32 {
+        // Musashi060 has read only the opcode when it takes these.
+        let next = self.ppc.wrapping_add(2);
         self.pc = self.ppc; // Rewind PC to the breakpoint instruction
-        self.take_exception(bus, vector::ILLEGAL_INSTRUCTION)
+        self.take_host_exception(bus, vector::ILLEGAL_INSTRUCTION, next)
     }
 
     /// Take illegal instruction exception for an unhandled illegal opcode.
@@ -852,7 +927,9 @@ impl CpuCore {
     /// Call this after receiving `StepResult::IllegalInstruction` if you cannot handle it.
     /// This rewinds the PC and takes the real hardware exception (vector 4).
     pub fn take_illegal_exception<B: AddressBus>(&mut self, bus: &mut B) -> i32 {
+        // Musashi060 has read only the opcode when it takes these.
+        let next = self.ppc.wrapping_add(2);
         self.pc = self.ppc; // Rewind PC to the illegal instruction
-        self.take_exception(bus, vector::ILLEGAL_INSTRUCTION)
+        self.take_host_exception(bus, vector::ILLEGAL_INSTRUCTION, next)
     }
 }

@@ -1090,9 +1090,29 @@ impl CpuCore {
         self.last_exception_vector = Some(vector);
         self.instruction_exception_vector = Some(vector);
         let addr = (vector << 2).wrapping_add(self.vbr);
+        if self.turbo060() {
+            // Musashi060 points the PC at the vector while it reads it: an
+            // access error there restarts from that PC.
+            self.pc = addr;
+            self.exc_pc060 = None;
+        }
         self.pc = self.read_32(bus, addr);
         // Exception entry refills the prefetch queue from the handler
         // address, with 2 internal clocks between the two refill reads.
+        self.prefetch_first(bus);
+        self.internal_cycles(2);
+        self.prefetch_second(bus);
+    }
+
+    /// Jump to an exception vector whose address was read already (the
+    /// 68060's FPU reads it before it pushes the frame).
+    pub(crate) fn jump_vector_to<B: AddressBus>(&mut self, bus: &mut B, vector: u32, target: u32) {
+        self.clear_execution_pipeline_state();
+        bus.ipl_release_sample();
+        self.loop_mode = false;
+        self.last_exception_vector = Some(vector);
+        self.instruction_exception_vector = Some(vector);
+        self.pc = target;
         self.prefetch_first(bus);
         self.internal_cycles(2);
         self.prefetch_second(bus);
@@ -1155,6 +1175,13 @@ impl CpuCore {
         // - clear trace, enter supervisor (but do not modify M)
         // - set interrupt mask
         // - stack format-0 frame; if M=1 and 68020+ also stack a format-1 throwaway frame on ISP
+        // XNR: a 060turbo restarts from this boundary when a write of the
+        // interrupt's frame faults on its MMU.
+        if self.turbo060() {
+            self.ppc = self.pc;
+            self.dar_save = self.dar;
+            self.sr_save = self.get_sr();
+        }
         let old_sr = self.get_sr();
         self.t1_flag = 0;
         self.t0_flag = 0;
@@ -1197,6 +1224,25 @@ impl CpuCore {
             self.write_16(bus, sp, old_sr);
             self.write_16(bus, sp.wrapping_add(2), (stacked_pc >> 16) as u16);
             self.write_16(bus, sp.wrapping_add(6), (vector as u16) << 2);
+        } else if self.turbo060() {
+            // XNR: a 060turbo reads the vector before it pushes the frame; a
+            // fault there is an access error at this boundary.
+            vector = Self::iack_vector(bus.interrupt_acknowledge(level), level);
+            // The X68000's drivers may write an odd handler address (px68k
+            // and Musashi060 drop bit 0).
+            let target = self.read_32(bus, (vector << 2).wrapping_add(self.vbr)) & !1;
+            self.push_16(bus, (vector as u16) << 2);
+            self.push_32(bus, stacked_pc);
+            self.push_16(bus, old_sr);
+            self.m_flag = 0;
+            if self.faulted() {
+                self.end_faulted_instruction();
+                return;
+            }
+            self.jump_vector_to(bus, vector, target);
+            self.stopped = 0;
+            self.cycles_remaining -= 44;
+            return;
         } else {
             vector = Self::iack_vector(bus.interrupt_acknowledge(level), level);
             let vec_word = (vector as u16) << 2;

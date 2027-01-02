@@ -10,12 +10,16 @@ pub mod exceptions;
 pub mod execute;
 // XNR: the 68060 F-line words with no FPU.
 mod fline_060;
+pub mod fpu060;
+mod fx80;
 pub mod instructions;
 pub mod interrupts;
 pub(crate) mod mem_ops;
 pub mod memory;
+pub mod mmu060;
 pub mod op_cache;
 pub mod registers;
+mod rmw060;
 pub mod status;
 pub mod timing;
 pub mod timing_020;

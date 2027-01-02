@@ -166,7 +166,8 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
     // every coprocessor ID routed over the bus interface - all IDs below
     // the 040, non-zero IDs on the 040/060 (their cpID-0 MMU ops decode
     // separately below).
-    if !cpu.is_supervisor() {
+    // (XNR: a 060turbo's FPU raises its own privilege violation, fpu060.rs.)
+    if !cpu.is_supervisor() && !(cpu.turbo060() && ((opcode >> 9) & 7) == 1) {
         let cp_mode = (opcode >> 3) & 7;
         let cp_reg = opcode & 7;
         // XNR: the 68060 has no coprocessor interface. Only its own FPU
@@ -192,13 +193,17 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
         }
     }
 
-    // XNR: a 68060 with no FPU, or with PCR.DFP set. Which words take the
-    // disabled exception, and the frame, are in fline_060.rs.
-    if cpu.cpu_type == CpuType::M68060
-        && ((opcode >> 9) & 7) == 1
-        && (!cpu.fpu_present || (cpu.pcr & super::cpu::PCR_DFP) != 0)
-    {
+    // XNR: a 68060 with no FPU. Which words take the F-line or the disabled
+    // exception, and the frame, are in fline_060.rs.
+    if cpu.cpu_type == CpuType::M68060 && ((opcode >> 9) & 7) == 1 && !cpu.fpu_present {
         return cpu.exec_fp060_off(bus, opcode);
+    }
+    // XNR: the 68060 FPU of a 060turbo, PCR.DFP included (fpu060.rs).
+    if cpu.cpu_type == CpuType::M68060 && ((opcode >> 9) & 7) == 1 {
+        if !super::fline_060::fp060_decoded(opcode) {
+            return FLINE_TRAP_SENTINEL;
+        }
+        return cpu.exec_fpu060(bus, opcode);
     }
 
     // A 68020/030 without an attached 68881/68882 routes every cpID-1
@@ -289,6 +294,10 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
         }
         if !cpu.is_supervisor() {
             return cpu.take_exception(bus, 8); // Privilege violation
+        }
+        // XNR: a 060turbo's own MMU (mmu060.rs).
+        if cpu.turbo060() {
+            return cpu.exec_pmmu060(bus, opcode);
         }
         if cpu.is_060() {
             // PLPAW (F588+An) / PLPAR (F5C8+An): translate the logical
@@ -2286,6 +2295,14 @@ fn dispatch_group_6<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
             // Return address is after the displacement extension (cpu.pc already advanced by reads above).
             cpu.change_of_flow = true;
             let return_pc = cpu.pc;
+            if cpu.turbo060() {
+                // XNR: an access error of a 060turbo's push restarts from
+                // the PC before the branch (Musashi060 pushes first).
+                cpu.push_32(bus, return_pc);
+                cpu.pc = (base_pc as i32).wrapping_add(disp) as u32;
+                cpu.full_prefetch(bus);
+                return 18;
+            }
             cpu.pc = (base_pc as i32).wrapping_add(disp) as u32;
             // 68000 BSR bus order: the return-address push happens first,
             // then the two-word refill from the branch target.

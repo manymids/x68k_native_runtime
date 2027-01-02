@@ -266,6 +266,9 @@ fn main() {
             cpu.dtt1 = v[42];
             cpu.mmu_sr = v[43];
             cpu.fpcr = v[44];
+            // The FPU's own state (what FSAVE writes) starts empty in every
+            // test, as the oracle resets its FPU.
+            cpu.fpu060 = Default::default();
             cpu.fpsr = v[45];
             cpu.fpiar = v[46];
             for i in 0..8 {
@@ -290,6 +293,7 @@ fn main() {
             cpu.pmmu_enabled = cpu.has_pmmu && cpu.mmu_tc & 0x8000 != 0;
         }
         cpu.atc.flush_all();
+        cpu.atc060 = Default::default();
         cpu.ppc = pc;
         cpu.dar_save = cpu.dar;
         cpu.sr_save = cpu.get_sr();

@@ -132,6 +132,11 @@ impl CpuCore {
                 let start_addr = base.wrapping_add(byte_disp);
                 let bit_in_byte = spec.offset & 7;
 
+                // XNR: on a 060turbo's MMU the instructions that change the
+                // field read and write it back as RMW.
+                if self.turbo060() {
+                    self.rmw060 = u8::from(matches!(op, 0xA | 0xC | 0xE | 0xF));
+                }
                 let (field, mut window, bytes_len) =
                     bf_extract_mem_window_msb0(self, bus, start_addr, bit_in_byte, spec.width);
                 // Retain the span for the 020 timing model: the MC68020UM
@@ -343,6 +348,12 @@ fn bf_extract_mem_window_msb0<B: AddressBus>(
     let mut window = match bytes_len {
         1 => (cpu.read_8(bus, start_addr) as u64) << 32,
         2 => (cpu.read_16(bus, start_addr) as u64) << 24,
+        // XNR: a 060turbo reads three bytes as a word and a byte
+        // (Musashi060's m68ki_060_bitfield_memory).
+        3 if cpu.turbo060() => {
+            let hi = (cpu.read_16(bus, start_addr) as u64) << 24;
+            hi | (cpu.read_8(bus, start_addr.wrapping_add(2)) as u64) << 16
+        }
         3 => (cpu.read_24(bus, start_addr) as u64) << 16,
         _ => (cpu.read_32(bus, start_addr) as u64) << 8,
     };
@@ -366,6 +377,10 @@ fn bf_store_mem_window<B: AddressBus>(
     match bytes_len {
         1 => cpu.write_8(bus, start_addr, (window >> 32) as u8),
         2 => cpu.write_16(bus, start_addr, (window >> 24) as u16),
+        3 if cpu.turbo060() => {
+            cpu.write_16(bus, start_addr, (window >> 24) as u16);
+            cpu.write_8(bus, start_addr.wrapping_add(2), (window >> 16) as u8);
+        }
         3 => cpu.write_24(bus, start_addr, (window >> 16) as u32),
         _ => cpu.write_32(bus, start_addr, (window >> 8) as u32),
     }

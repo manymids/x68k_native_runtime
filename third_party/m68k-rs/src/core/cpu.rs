@@ -397,6 +397,32 @@ pub struct CpuCore {
     /// OS-side 68060 software package. False = faithful traps.
     pub emulate_unimplemented_060: bool,
 
+    /// XNR: what the 68060's FPU keeps for FSAVE on a 060turbo (fpu060.rs).
+    /// Left out of the state while reset, so other models' state is as it was.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::core::fpu060::Fpu060::is_reset")
+    )]
+    pub fpu060: crate::core::fpu060::Fpu060,
+
+    /// XNR: the ATC of a 060turbo's MMU (mmu060.rs). A cache: not kept in
+    /// the state, so it starts empty after a load.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub atc060: crate::core::mmu060::Atc060,
+    /// XNR: how the current instruction's data accesses read and write back
+    /// on a 060turbo (rmw060.rs): 0 plain, 1 RMW, 2 locked, 3 the first read
+    /// plain.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) rmw060: u8,
+    /// XNR: a 060turbo frame whose fault halts the CPU (the access error's
+    /// own, and the FPU's).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) frame060: bool,
+    /// XNR: the PC that an access error of a 060turbo restarts from while a
+    /// host-taken exception, which has rewound the PC, pushes its frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) exc_pc060: Option<u32>,
+
     /// When enabled, use SingleStepTests/MAME-derived semantics for a few edge cases where
     /// Musashi and MAME fixtures intentionally differ (notably BCD "invalid digit" behavior and
     pub sst_m68000_compat: bool,
@@ -602,6 +628,11 @@ impl CpuCore {
             decode_table: None,
             oep060: Default::default(),
             emulate_unimplemented_060: false,
+            fpu060: crate::core::fpu060::Fpu060::default(),
+            atc060: crate::core::mmu060::Atc060::default(),
+            rmw060: 0,
+            frame060: false,
+            exc_pc060: None,
             sst_m68000_compat: false,
             fpu_present: true,
         };
@@ -699,7 +730,7 @@ impl CpuCore {
     }
 
     /// Backup current SP to banked storage.
-    fn backup_sp(&mut self) {
+    pub(crate) fn backup_sp(&mut self) {
         let idx = self.sp_index();
         self.sp[idx] = self.dar[15];
     }
@@ -713,6 +744,9 @@ impl CpuCore {
     /// Set the S flag with stack pointer banking.
     /// Value must be 0 (user) or SFLAG_SET (supervisor).
     pub fn set_s_flag(&mut self, value: u32) {
+        // XNR: an exception's frame is pushed with plain writes on a
+        // 060turbo's MMU, whatever the instruction was.
+        self.rmw060 = 0;
         self.backup_sp();
         self.s_flag = value;
         self.restore_sp();
@@ -1245,6 +1279,10 @@ impl CpuCore {
                     value
                 };
                 self.pmmu_enabled = self.tc_enable();
+                // XNR: a write to TC empties a 060turbo's ATC.
+                if self.turbo060() {
+                    self.atc060.flush_all(true);
+                }
             }
             // The 040/060 TTRs implement base, mask, E, S, U, CM and W;
             // the rest reads back as zero.
@@ -1435,6 +1473,11 @@ impl CpuCore {
         self.set_sr_noint_nosp(self.sr_save);
         self.dar = self.dar_save;
         let _ = self.exception_address_error(bus, address, write, instruction);
+        // XNR: an access error of a 060turbo's MMU inside this frame has
+        // already ended the instruction (or halted the CPU).
+        if self.turbo060() && self.faulted() {
+            return;
+        }
         self.fault_resume = Some((self.pc, self.get_sr(), self.dar));
         self.run_mode = RUN_MODE_BERR_AERR_RESET;
     }
@@ -1485,6 +1528,11 @@ impl CpuCore {
         let cause = self.pending_fault_cause.take();
         let _ = self.exception_bus_error(bus, address, write, instruction, size, cause);
         self.exception_processing = false;
+        // XNR: an access error of a 060turbo's MMU inside this frame has
+        // already ended the instruction (or halted the CPU).
+        if self.turbo060() && self.faulted() {
+            return;
+        }
         self.fault_resume = Some((self.pc, self.get_sr(), self.dar));
         self.run_mode = RUN_MODE_BERR_AERR_RESET;
     }
@@ -1511,6 +1559,11 @@ impl CpuCore {
         let cause = self.pending_fault_cause.take();
         let _ = self.exception_bus_error(bus, address, write, instruction, 2, cause);
         self.exception_processing = false;
+        // XNR: an access error of a 060turbo's MMU inside this frame has
+        // already ended the instruction (or halted the CPU).
+        if self.turbo060() && self.faulted() {
+            return;
+        }
         self.fault_resume = Some((self.pc, self.get_sr(), self.dar));
         self.run_mode = RUN_MODE_BERR_AERR_RESET;
     }
@@ -1542,6 +1595,9 @@ impl CpuCore {
     pub fn read_8<B: AddressBus>(&mut self, bus: &mut B, addr: u32) -> u8 {
         if self.faulted() {
             return 0;
+        }
+        if self.turbo060() {
+            return self.data060(bus, addr, 1, 0, false) as u8;
         }
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
@@ -1588,6 +1644,9 @@ impl CpuCore {
     pub fn read_16<B: AddressBus>(&mut self, bus: &mut B, addr: u32) -> u16 {
         if self.faulted() {
             return 0;
+        }
+        if self.turbo060() {
+            return self.data060(bus, addr, 2, 0, false) as u16;
         }
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
@@ -1655,6 +1714,9 @@ impl CpuCore {
     pub fn read_32<B: AddressBus>(&mut self, bus: &mut B, addr: u32) -> u32 {
         if self.faulted() {
             return 0;
+        }
+        if self.turbo060() {
+            return self.data060(bus, addr, 4, 0, false);
         }
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
@@ -1790,6 +1852,10 @@ impl CpuCore {
         if self.faulted() {
             return;
         }
+        if self.turbo060() {
+            self.data060(bus, addr, 1, u32::from(value), true);
+            return;
+        }
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
         let mut addr = self.address(addr);
@@ -1829,6 +1895,10 @@ impl CpuCore {
     #[inline]
     pub fn write_16<B: AddressBus>(&mut self, bus: &mut B, addr: u32, value: u16) {
         if self.faulted() {
+            return;
+        }
+        if self.turbo060() {
+            self.data060(bus, addr, 2, u32::from(value), true);
             return;
         }
         // Part E.2: report internal clocks elapsed before this bus access.
@@ -1948,6 +2018,10 @@ impl CpuCore {
     #[inline]
     pub fn write_32<B: AddressBus>(&mut self, bus: &mut B, addr: u32, value: u32) {
         if self.faulted() {
+            return;
+        }
+        if self.turbo060() {
+            self.data060(bus, addr, 4, value, true);
             return;
         }
         // Part E.2: report internal clocks elapsed before this bus access.

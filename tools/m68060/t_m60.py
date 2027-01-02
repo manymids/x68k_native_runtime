@@ -167,7 +167,7 @@ def known_060(n, t, x, y):
             return 'bitfield over 5 bytes (Musashi060)'
     if (int(inp[20], 16) >> 16) in (0xBEEF, 0xBEEB):
         return 'instruction fetch from a bus error'
-    if any((int(v, 16) >> 16) == 0xBEED for v in inp[1:16]):
+    if any((int(v, 16) >> 16) == 0xBEED for v in inp[1:16] + [inp[20]]):
         return 'address-error window of the oracle'
     if n.startswith('link_') and n.endswith('_a7'):
         return 'LINK A7 pushes A7 as it was'
@@ -193,6 +193,8 @@ for i, t in enumerate(tests):
     # m68k-rs はアクセスエラーにする。
     if M60F and (op & 0xF000) == 0xF000 and a[i].split()[20] == t.split()[20] and b[i].split()[20] != t.split()[20]: why = 'FPU fault, Musashi060 fail-stop'
     if not why and M60: why = known_060(names[op], t, a[i], b[i])
+    # STRICT=1: 両方が止まった試験と、バスエラーのフレームの違いも数える (060turbo の MMU はここまで合う)
+    if os.environ.get('STRICT') == '1' and why in ('double fault, both halt', 'bus error frame'): why = None
     if why:
         known[why] = known.get(why, 0) + 1
         continue
@@ -209,3 +211,8 @@ for n, lst in sorted(bad.items(), key=lambda kv: -len(kv[1]))[:int(os.environ.ge
         print('   in :', t); print('   mus:', x); print('   xnr:', y)
     if os.environ.get('OPS'):
         print('   ops:', ' '.join(e[0].split()[38 + X] if len(e[0].split()) > 38 + X else '?' for e in lst[:20]))
+if os.environ.get('DUMP'):
+    # 違った試験を 3 行ずつ (入力、照合プログラム、XNR) 書き出す
+    with open(os.environ['DUMP'], 'w') as f:
+        for n, lst in bad.items():
+            for t, x, y, d in lst: f.write('%s\n%s\n%s\n' % (t, x, y))

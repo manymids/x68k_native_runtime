@@ -48,6 +48,19 @@ impl CpuCore {
             _ => return 0,
         };
 
+        // XNR: a 060turbo moves the line through its MMU in one transfer each
+        // way.
+        if self.turbo060() {
+            self.move16_060(bus, src_addr, dst_addr);
+            if self.faulted() {
+                return 4;
+            }
+            for r in inc.into_iter().flatten() {
+                self.set_a(r, self.a(r).wrapping_add(16));
+            }
+            return 4;
+        }
+
         // Line-fill semantics: all four reads complete before the writes.
         let mut v = [0u32; 4];
         for (i, slot) in v.iter_mut().enumerate() {
