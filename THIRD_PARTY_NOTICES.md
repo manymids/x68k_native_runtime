@@ -47,10 +47,44 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 2. m68k-rs — MIT
 
-- Linked via: `crates/xnr-cpu/Cargo.toml`
+- Included in: `third_party/m68k-rs/` (linked via `crates/xnr-cpu/Cargo.toml`)
 - Upstream: <https://github.com/benletchford/m68k-rs> (commit `540b6e070afa663d3d1e3094c433ff504e0537e8`, crate `m68k` 0.8.3)
 - License: MIT, Copyright (c) 2026 Ben Letchford. The text is in
+  [third_party/m68k-rs/LICENSE](third_party/m68k-rs/LICENSE) and in
   [third_party/rust-licenses.txt](third_party/rust-licenses.txt) under `m68k`.
+- XNR changed its 68060 paths. What changed, file by file, is in
+  [third_party/m68k-rs/XNR-CHANGES.md](third_party/m68k-rs/XNR-CHANGES.md). The
+  changed tree as a whole is under the GPL-3.0-or-later of XNR, because of the
+  next item.
+
+### 2.1 The 68060 extension of Musashi — GPL-2.0-or-later
+
+- Derived into: `third_party/m68k-rs/src/core/fline_060.rs` and the 68060
+  branches that XNR-CHANGES.md lists (which FPU words take which exception,
+  RTE, the address error frame, CHK, CAS, the TTRs and TC.DWO of the MMU).
+  These were written in Rust after comparing the two cores instruction by
+  instruction; no C code of it is in XNR.
+- Source: windows_x68k_mcp, a px68k-based emulator whose Musashi 4.60 was
+  extended to the 68060 (`m68k060.h`, `m68k060_dispatch.inc`, `m68k060_mmu.c`,
+  `fpu060_helper` and the 68060 branches of `m68kops.c` and `m68kcpu.h`). The
+  extension states GPL-2.0-or-later at the top of its files and was written
+  against Hatari's `newcpu_common.c` and `cpummu.c` (GPL-2.0-or-later) and the
+  MC68060 User's Manual. No code of Hatari is in XNR. The author of the
+  extension is the author of this repository. The px68k parts of
+  windows_x68k_mcp are not used (see reports/license-audit.md).
+- The tools in `tools/m68060/` build the extension as a test oracle on the
+  developer's machine; it is not linked into XNR.
+
+### 2.2 goose_sharp_x68000 — GPL-2.0-or-later
+
+- Derived into: `third_party/m68k-rs/src/core/timing_um060.rs`,
+  `third_party/m68k-rs/src/core/um060_cycles.bin`, and the test tools in
+  `tools/m68060/` (`oracle/`, `t_m60.py`, `t_m60_fpu.py`, `gen_m60_cycles.py`,
+  `mc68060um_timing_notes.md`).
+- Source: <https://github.com/manymids/goose_sharp_x68000> (`tools/m30`,
+  `src/m60_ops.goose`, `src/m60_fpu.goose`), by the author of this repository.
+  The cycle counts themselves are the tables of the MC68060 User's Manual
+  (M68060UM/AD Rev. 1, 1994), section 10.
 
 ---
 

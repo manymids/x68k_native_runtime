@@ -105,8 +105,22 @@ usage = "FONT-001 source (c). assets/fonts/xnr-ank-8x16.bin, 4096 bytes, 256 gly
 name = "m68k-rs"
 source = "https://github.com/benletchford/m68k-rs (spec A13 names isaiahpettingill/m68k; Cargo.toml repository is benletchford/m68k-rs)"
 commit = "540b6e070afa663d3d1e3094c433ff504e0537e8"
-license = "MIT (crate m68k 0.8.3)"
-usage = "XNR CPU selected by ADR-001 (option C). Linked from crates/xnr-cpu at this commit. Devices are ported separately and are not this crate."
+license = "MIT (crate m68k 0.8.3). The tree in third_party/m68k-rs has XNR's 68060 changes, under GPL-3.0-or-later (see the Musashi060 and goose entries)."
+usage = "XNR CPU selected by ADR-001 (option C). Kept in third_party/m68k-rs since 2027-01-02 (commit 44888e0 unchanged; changes listed in third_party/m68k-rs/XNR-CHANGES.md) and linked from crates/xnr-cpu. Devices are ported separately and are not this crate."
+
+[[asset]]
+name = "Musashi060 (68060 extension of Musashi 4.60 in windows_x68k_mcp)"
+source = "windows_x68k_mcp, sent by the repository's author on 2027-01-01 (m68k060.h, m68k060_dispatch.inc, m68k060_mmu.c, fpu060_helper, 68060 branches of m68kops.c and m68kcpu.h)"
+commit = "no commit; the copy of 2027-01-01"
+license = "GPL-2.0-or-later (stated at the top of the extension's files); Musashi itself MIT. The px68k parts of windows_x68k_mcp are not used."
+usage = "Test oracle built by tools/m68060/oracle/build60.sh, not linked. The 68060 behaviour of third_party/m68k-rs was rewritten in Rust to agree with it (fline_060.rs and the branches in XNR-CHANGES.md). Author of the extension = author of this repository."
+
+[[asset]]
+name = "goose_sharp_x68000 (68060 tools and cycle table)"
+source = "https://github.com/manymids/goose_sharp_x68000 tools/m30 and src/m60_*.goose"
+commit = "791967c"
+license = "GPL-2.0-or-later"
+usage = "tools/m68060 (oracle harness, t_m60.py, t_m60_fpu.py, gen_m60_cycles.py, the transcription of MC68060UM section 10) and the rules of third_party/m68k-rs/src/core/timing_um060.rs. Same author as this repository."
 
 [[asset]]
 name = "Shinonome Gothic 16"

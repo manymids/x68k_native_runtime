@@ -14,7 +14,7 @@ The menus of the apps and the other documents are in Japanese.
 - Graphics, text, sprite and BG screens, FM sound, ADPCM and MIDI output
 - Keyboard, mouse and two gamepads
 - Save states, 1 to 12 MB of memory, a clock of 10 to 100 MHz
-- The processor of an X68000 (68000) or of an X68030 (68EC030, 68EC030 with an FPU, 68030, and a 68040)
+- The processor of an X68000 (68000) or of an X68030 (68EC030, 68EC030 with an FPU, 68030, and a 68040), and a 68060 (an MC68EC060, or a 060turbo board with its FPU, MMU and local memory)
 - The Sylvia sprite engine and the Olivia 3D engine of the X68030 Serenity extension
 - The Mercury Unit (PCM and YMF288; `--ext mercury`, not fitted at first)
 - Control from an LLM (MCP) or from scripts
@@ -53,7 +53,9 @@ DRIVER.X
 MYGAME.X
 ```
 
-To run software as on an X68030, add `--cpu 68030` (or `68ec030`, `68ec030+fpu`, `68040`) to `game.txt`, each word on its own line. `--ext sylvia,olivia` adds the Sylvia and Olivia engines. The same lines work in the Android and Linux apps.
+To run software as on an X68030, add `--cpu 68030` (or `68ec030`, `68ec030+fpu`, `68040`, `68060`, `060turbo`) to `game.txt`, each word on its own line. `--ext sylvia,olivia` adds the Sylvia and Olivia engines. The same lines work in the Android and Linux apps.
+
+`68060` is an X68030 with an MC68EC060 (no FPU, no MMU) and `060turbo` one with a 060turbo board: the FPU, the MMU, and 16 MB of local memory at `$10000000` (`--local-mem 32`, `64` or `128` for more). Both run at 50 MHz unless given `--clock`. There is no board driver to load: XNR runs the instructions that the 68060 left to software itself, as the driver would. The instructions and exceptions were compared one by one with the 68060 extension of Musashi 4.60 in windows_x68k_mcp (by the author of this repository), and the cycles come from the tables of the MC68060 User's Manual, section 10 ([tools/m68060](tools/m68060/README.md)).
 
 A 68000 waits on the bus as on the X68000: 1/8 of a cycle on every access to the DRAM for its refresh, and more at the slower devices, as XEiJ 0.26 counts them. `xnr run`, `shell`, `play`, `mcp` and `scenario` take `--no-bus-wait` to run without the waits, as before; the apps and `game.txt` do not take it yet. A 68030 has no waits here.
 
