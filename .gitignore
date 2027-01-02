@@ -38,3 +38,6 @@ desktop.ini
 # Local oracle builds (px68k etc.)
 /.oracle/
 __pycache__/
+
+# The Musashi060 oracle of tools/m68060 (built from windows_x68k_mcp, not kept)
+/tools/m68060/oracle/out60/

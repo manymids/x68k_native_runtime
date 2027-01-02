@@ -1,0 +1,17 @@
+# One-instruction harness for the 68060 of m68k-rs, the CPU of XNR. It reads the
+# lines of tools/m68060/t_m60.py and writes them in the form of the Musashi060
+# oracle (tools/m68060/oracle). Not part of the workspace and not shipped.
+[package]
+name = "m60-harness"
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+m68k = { path = "../../../third_party/m68k-rs" }
+
+[profile.release]
+opt-level = 2
+
+[workspace]

@@ -1314,6 +1314,18 @@ impl CpuCore {
         self.cpu_type == CpuType::M68060 && !self.emulate_unimplemented_060
     }
 
+    /// XNR: whether accesses go through `translate`. The 68060 also looks at
+    /// its TTRs and at TC.DWO with translation off; other models only when
+    /// translation is on.
+    #[inline]
+    pub fn mmu_on(&self) -> bool {
+        self.has_pmmu
+            && (self.pmmu_enabled
+                || (self.cpu_type == CpuType::M68060
+                    && ((self.itt0 | self.itt1 | self.dtt0 | self.dtt1) & 0x8000 != 0
+                        || self.mmu_tc & 0x20 != 0)))
+    }
+
     /// True for the 68060, which shares the 68040's MMU table format and
     /// TC enable bit but drops PTEST/PMOVE and adds PLPA.
     #[inline]
@@ -1533,7 +1545,7 @@ impl CpuCore {
             return v as u8;
         }
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1578,7 +1590,7 @@ impl CpuCore {
             self.trigger_address_error(bus, addr, false, false);
             return 0;
         }
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm == pm {
                 // Misaligned word straddling an MMU page: two byte cycles,
@@ -1600,7 +1612,7 @@ impl CpuCore {
             return v as u16;
         }
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1645,7 +1657,7 @@ impl CpuCore {
             self.trigger_address_error(bus, addr, false, false);
             return 0;
         }
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm > pm - 3 {
                 // Long straddling an MMU page: two word cycles, each
@@ -1668,7 +1680,7 @@ impl CpuCore {
             return v;
         }
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1711,7 +1723,7 @@ impl CpuCore {
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
         let mut addr = self.address(addr);
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm > pm - 2 {
                 // Three-byte operand straddling an MMU page: a word cycle and
@@ -1734,7 +1746,7 @@ impl CpuCore {
             return v & 0x00FF_FFFF;
         }
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1779,7 +1791,7 @@ impl CpuCore {
         }
         self.pending_fault_wdata = value as u32;
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1820,7 +1832,7 @@ impl CpuCore {
             self.trigger_address_error(bus, addr, true, false);
             return;
         }
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm == pm {
                 // Misaligned word straddling an MMU page: two byte cycles,
@@ -1840,7 +1852,7 @@ impl CpuCore {
         }
         self.pending_fault_wdata = value as u32;
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1877,7 +1889,7 @@ impl CpuCore {
         // Part E.2: report internal clocks elapsed before this bus access.
         self.flush_sync(bus);
         let mut addr = self.address(addr);
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm > pm - 2 {
                 // Three-byte operand straddling an MMU page: a word cycle and
@@ -1898,7 +1910,7 @@ impl CpuCore {
         }
         self.pending_fault_wdata = value & 0x00FF_FFFF;
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -1939,7 +1951,7 @@ impl CpuCore {
             self.trigger_address_error(bus, addr, true, false);
             return;
         }
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm > pm - 3 {
                 // Long straddling an MMU page: two word cycles, each
@@ -1959,7 +1971,7 @@ impl CpuCore {
         }
         self.pending_fault_wdata = value;
         {
-            if self.has_pmmu && self.pmmu_enabled {
+            if self.mmu_on() {
                 match crate::mmu::translate_address(
                     self,
                     bus,
@@ -2310,7 +2322,9 @@ impl CpuCore {
         self.set_ccr_internal(sr as u8);
         // Set S and M with banking (M must be 0 when S=0)
         let mut sm = ((sr >> 11) & 6) as u32;
-        if (sm & SFLAG_SET) == 0 {
+        // XNR: the 68060 keeps M as written, also in the user state. It
+        // selects no stack there (see `sp_index`).
+        if (sm & SFLAG_SET) == 0 && !self.is_060() {
             sm &= !MFLAG_SET;
         }
         self.set_sm_flag(sm);
@@ -2324,7 +2338,9 @@ impl CpuCore {
         self.int_mask = (sr as u32) & 0x0700;
         self.set_ccr_internal(sr as u8);
         let mut sm = ((sr >> 11) & 6) as u32;
-        if (sm & SFLAG_SET) == 0 {
+        // XNR: the 68060 keeps M as written, also in the user state. It
+        // selects no stack there (see `sp_index`).
+        if (sm & SFLAG_SET) == 0 && !self.is_060() {
             sm &= !MFLAG_SET;
         }
         self.set_sm_flag_nosp(sm);

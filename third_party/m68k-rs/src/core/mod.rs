@@ -8,6 +8,8 @@ pub mod decode;
 pub mod ea;
 pub mod exceptions;
 pub mod execute;
+// XNR: the 68060 F-line words with no FPU.
+mod fline_060;
 pub mod instructions;
 pub mod interrupts;
 pub(crate) mod mem_ops;

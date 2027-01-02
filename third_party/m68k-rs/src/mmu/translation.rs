@@ -66,7 +66,7 @@ pub fn translate<B: AddressBus>(
     instruction: bool,
 ) -> MmuResult<u32> {
     // If MMU not enabled, identity-map.
-    if !cpu.pmmu_enabled || !cpu.has_pmmu {
+    if !cpu.has_pmmu || (!cpu.pmmu_enabled && !cpu.is_060()) {
         return Ok(logical);
     }
 
@@ -86,6 +86,32 @@ pub fn translate<B: AddressBus>(
     // physical page). A translation fault raised while exception_processing
     // is set re-enters take_exception, whose double-fault guard halts the
     // CPU -- the same double bus fault real hardware takes.
+
+    // XNR: the 68060 checks its TTRs, with their S field and W bit, also
+    // with translation off, and then the default translation of TC
+    // (MC68060UM 4.2; the 68060 extension of Musashi).
+    if cpu.is_060() {
+        let (t0, t1) = if instruction {
+            (cpu.itt0, cpu.itt1)
+        } else {
+            (cpu.dtt0, cpu.dtt1)
+        };
+        for ttr in [t0, t1] {
+            if super::ttr::ttr_matches_060(ttr, logical, supervisor) {
+                if write && ttr & 4 != 0 {
+                    return Err(access_fault_cause(logical, MmuFaultCause::TtrWriteProtect));
+                }
+                return Ok(logical);
+            }
+        }
+        if !cpu.pmmu_enabled {
+            if write && cpu.mmu_tc & 0x20 != 0 {
+                return Err(access_fault_cause(logical, MmuFaultCause::TtrWriteProtect));
+            }
+            return Ok(logical);
+        }
+        return translate_040(cpu, bus, logical, write, supervisor, instruction);
+    }
 
     // Check Transparent Translation Registers first - they bypass page table walk.
     if let Some(phys) = super::ttr::check_transparent_translation(cpu, logical, write, instruction)

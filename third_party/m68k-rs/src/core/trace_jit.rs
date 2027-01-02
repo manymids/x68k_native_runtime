@@ -625,7 +625,7 @@ impl TraceJit {
         #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         self.module.as_ref()?;
 
-        if cpu.has_pmmu && cpu.pmmu_enabled || cpu.cycles_remaining <= 0 {
+        if cpu.mmu_on() || cpu.cycles_remaining <= 0 {
             return None;
         }
         if cpu.trace_recording || self.recording.is_some() {

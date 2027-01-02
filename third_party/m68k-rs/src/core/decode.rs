@@ -155,6 +155,12 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
         return exception_1111(cpu, opcode);
     }
 
+    // XNR: on the 68060 the 68030's MMU words (cpID 0, $F000-$F039) are
+    // illegal instructions, as in the 68060 extension of Musashi.
+    if cpu.cpu_type == CpuType::M68060 && (0xF000..=0xF039).contains(&opcode) {
+        return ILLEGAL_SENTINEL;
+    }
+
     // cpSAVE/cpRESTORE (valid EA forms) are privileged at decode: in user
     // mode they raise privilege violation instead of Line-F. This covers
     // every coprocessor ID routed over the bus interface - all IDs below
@@ -163,8 +169,13 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
     if !cpu.is_supervisor() {
         let cp_mode = (opcode >> 3) & 7;
         let cp_reg = opcode & 7;
-        let external_id = ((opcode >> 9) & 7) != 0
-            || !matches!(
+        // XNR: the 68060 has no coprocessor interface. Only its own FPU
+        // (cpID 1) has FSAVE and FRESTORE; other IDs are plain F-lines.
+        let external_id = if cpu.cpu_type == CpuType::M68060 {
+            ((opcode >> 9) & 7) == 1
+        } else {
+            ((opcode >> 9) & 7) != 0
+        } || !matches!(
                 cpu.cpu_type,
                 CpuType::M68EC040 | CpuType::M68LC040 | CpuType::M68040 | CpuType::M68060
             );
@@ -179,6 +190,15 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
         if external_id && (is_cpsave || is_cprestore) {
             return cpu.exception_privilege(bus);
         }
+    }
+
+    // XNR: a 68060 with no FPU, or with PCR.DFP set. Which words take the
+    // disabled exception, and the frame, are in fline_060.rs.
+    if cpu.cpu_type == CpuType::M68060
+        && ((opcode >> 9) & 7) == 1
+        && (!cpu.fpu_present || (cpu.pcr & super::cpu::PCR_DFP) != 0)
+    {
+        return cpu.exec_fp060_off(bus, opcode);
     }
 
     // A 68020/030 without an attached 68881/68882 routes every cpID-1
@@ -1174,8 +1194,9 @@ fn dispatch_group_4<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
                 // 68060: a new SR with S clear raises an immediate
                 // privilege violation (stacking the PC past the operand)
                 // instead of stopping; SR is left unchanged.
+                // XNR: the PC of the STOP itself, as the 68060 extension of
+                // Musashi stacks it.
                 if cpu.is_060() && (sr & 0x2000) == 0 {
-                    cpu.ppc = cpu.pc;
                     return cpu.exception_privilege(bus);
                 }
                 // 68000-040: the SR is loaded VERBATIM -- a single-stepped
@@ -1235,6 +1256,45 @@ fn dispatch_group_4<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
                         // queue: a return refills it from the new PC.
                         cpu.full_prefetch(bus);
                         24
+                    }
+                    CpuType::M68060 => {
+                        // XNR: the RTE of the 68060 extension of Musashi.
+                        // Formats 0, 2, 3 and 4 return, 1 is thrown away,
+                        // others are a format error. An odd PC is an address
+                        // error with a format $2 frame, before SP moves.
+                        loop {
+                            let sp = cpu.a(7);
+                            let sr = cpu.read_16(bus, sp);
+                            let pc = cpu.read_32(bus, sp.wrapping_add(2));
+                            let format = cpu.read_16(bus, sp.wrapping_add(6)) >> 12;
+                            let size = match format {
+                                0 => 8,
+                                1 => {
+                                    cpu.dar[15] = sp.wrapping_add(8);
+                                    cpu.set_sr(sr);
+                                    continue;
+                                }
+                                2 | 3 => 12,
+                                4 => 16,
+                                _ => return cpu.take_exception(bus, 14),
+                            };
+                            if pc & 1 != 0 {
+                                let old_sr = cpu.get_sr();
+                                cpu.set_s_flag(super::cpu::SFLAG_SET);
+                                cpu.t1_flag = 0;
+                                cpu.t0_flag = 0;
+                                cpu.push_32(bus, pc & !1);
+                                cpu.push_16(bus, 0x2000 | (3 << 2));
+                                cpu.push_32(bus, cpu.ppc);
+                                cpu.push_16(bus, old_sr);
+                                cpu.jump_vector(bus, 3);
+                                return 50;
+                            }
+                            cpu.dar[15] = sp.wrapping_add(size);
+                            cpu.pc = pc;
+                            cpu.set_sr(sr);
+                            return 20;
+                        }
                     }
                     _ => {
                         // 68020+ RTE loop (Musashi m68k_in.c)

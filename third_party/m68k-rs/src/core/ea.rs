@@ -180,7 +180,7 @@ impl CpuCore {
     }
 
     /// Compute indexed address from extension word.
-    fn compute_index<B: AddressBus>(&mut self, base: u32, ext: u16, bus: &mut B) -> u32 {
+    pub(crate) fn compute_index<B: AddressBus>(&mut self, base: u32, ext: u16, bus: &mut B) -> u32 {
         let d8 = (ext & 0xFF) as i8 as i32;
         let idx_reg = ((ext >> 12) & 0xF) as usize;
         let idx_is_addr = (ext & 0x8000) != 0;
@@ -298,7 +298,7 @@ impl CpuCore {
             return self.read_imm_16_prefetched(bus);
         }
         let mut addr = self.address(addr);
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             match crate::mmu::translate_address(
                 self,
                 bus,
@@ -366,7 +366,7 @@ impl CpuCore {
             return ((hi as u32) << 16) | lo as u32;
         }
         let mut addr = self.address(addr);
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             let pm = self.mmu_page_mask();
             if addr & pm > pm - 3 {
                 // The two extension words straddle an MMU page: fetch each
@@ -425,7 +425,7 @@ impl CpuCore {
             return 0;
         }
         let mut addr = self.address(addr);
-        if self.has_pmmu && self.pmmu_enabled {
+        if self.mmu_on() {
             match crate::mmu::translate_address(
                 self,
                 bus,

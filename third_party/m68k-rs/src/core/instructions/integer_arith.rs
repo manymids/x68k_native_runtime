@@ -675,10 +675,17 @@ impl CpuCore {
         };
 
         // Flags: N reflects sign of Dn, Z cleared, V/C cleared
-        self.n_flag = if val < 0 { 0x80 } else { 0 };
-        self.not_z_flag = 1; // Z cleared
-        self.v_flag = 0;
-        self.c_flag = 0;
+        if self.cpu_type == CpuType::M68060 {
+            // XNR: the 68060 leaves Z, V and C, and sets N only on the trap
+            // for a negative Dn (the 68060 extension of Musashi).
+            let traps = val < 0 || val > limit;
+            self.n_flag = if traps && val < 0 { 0x80 } else { 0 };
+        } else {
+            self.n_flag = if val < 0 { 0x80 } else { 0 };
+            self.not_z_flag = 1; // Z cleared
+            self.v_flag = 0;
+            self.c_flag = 0;
+        }
 
         if val > limit {
             // The 68000 performs the upper-bound comparison first. This

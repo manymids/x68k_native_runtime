@@ -93,6 +93,9 @@ pub mod fslw {
     pub const RE: u32 = 0x0000_0020;
     /// Bus error on write.
     pub const WE: u32 = 0x0000_0010;
+    /// XNR: write protection of a transparent translation register or of
+    /// the default translation.
+    pub const TTR: u32 = 0x0000_0008;
 }
 
 /// Compose the 68060 FSLW for an access error.
@@ -124,6 +127,7 @@ fn fslw_060(
         Some(MmuFaultCause::WriteProtect) => fslw::WP,
         Some(MmuFaultCause::SupervisorProtect) => fslw::SP,
         Some(MmuFaultCause::TableWalkBusError) => fslw::TWE,
+        Some(MmuFaultCause::TtrWriteProtect) => fslw::TTR,
         // A physical bus error on the access itself.
         Some(MmuFaultCause::AccessBusError) | None => {
             if write {
@@ -334,6 +338,25 @@ impl CpuCore {
                 self.push_32_raw(bus, 0); // fault address
                 self.push_16_raw(bus, 0); // special status word
                 self.push_16_raw(bus, 0x8000 | ((vector::ADDRESS_ERROR as u16) << 2));
+                self.push_32_raw(bus, self.ppc);
+                self.push_16_raw(bus, old_sr);
+            }
+            CpuType::M68060 => {
+                // XNR: the frame of the 68060 extension of Musashi, which
+                // keeps the 020 form here: format $A (16 words), PC, the
+                // fault address and the special status word.
+                let ssw = 0x0100 | fc | if write { 0 } else { 0x40 } | 0x20;
+                self.push_16_raw(bus, 0);
+                self.push_16_raw(bus, 0);
+                self.push_32_raw(bus, 0); // data output buffer
+                self.push_16_raw(bus, 0);
+                self.push_16_raw(bus, 0);
+                self.push_32_raw(bus, address); // data cycle fault address
+                self.push_16_raw(bus, 0); // stage B
+                self.push_16_raw(bus, 0); // stage C
+                self.push_16_raw(bus, ssw as u16);
+                self.push_16_raw(bus, 0);
+                self.push_16_raw(bus, 0xA000 | ((vector::ADDRESS_ERROR as u16) << 2));
                 self.push_32_raw(bus, self.ppc);
                 self.push_16_raw(bus, old_sr);
             }

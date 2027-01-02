@@ -550,7 +550,7 @@ impl CpuCore {
         self.set_precise_bus(false);
         // Capture the bus's fastmem window for the duration of this batch.
         // Never with an active MMU: fastmem addresses are physical.
-        if !(self.has_pmmu && self.pmmu_enabled)
+        if !(self.mmu_on())
             && let Some(fm) = bus.fast_mem()
             && fm.len >= 4
             && !fm.ptr.is_null()
@@ -666,7 +666,7 @@ impl CpuCore {
             // A dispatched instruction may have enabled the MMU
             // (PMOVE/MOVEC); fastmem addresses are physical, so drop the
             // window as soon as translation turns on.
-            if self.fm_len != 0 && self.has_pmmu && self.pmmu_enabled {
+            if self.fm_len != 0 && self.mmu_on() {
                 self.fm_ptr = 0;
                 self.fm_base = 0;
                 self.fm_len = 0;

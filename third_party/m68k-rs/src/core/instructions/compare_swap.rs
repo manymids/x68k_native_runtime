@@ -58,9 +58,47 @@ impl CpuCore {
             _ => (self.get_ea_address(bus, mode, size), None),
         };
         let misalign_mask = if size == Size::Long { 3 } else { 1 };
-        if size != Size::Byte && (addr & misalign_mask) != 0 && self.trap_unimpl_060() {
+        let is_060 = self.cpu_type == crate::core::types::CpuType::M68060;
+        if !is_060
+            && size != Size::Byte
+            && (addr & misalign_mask) != 0
+            && self.trap_unimpl_060()
+        {
             return self
                 .take_exception(bus, crate::core::exceptions::vector::UNIMPLEMENTED_INTEGER);
+        }
+        if is_060 {
+            // XNR: the 68060 (as its extension of Musashi has it) reads the
+            // operand before it takes the trap of a misaligned CAS.
+            let mem = match size {
+                Size::Byte => self.read_8(bus, addr) as u32,
+                Size::Word => self.read_16(bus, addr) as u32,
+                Size::Long => self.read_32(bus, addr),
+            };
+            if size != Size::Byte && (addr & misalign_mask) != 0 && self.trap_unimpl_060() {
+                return self
+                    .take_exception(bus, crate::core::exceptions::vector::UNIMPLEMENTED_INTEGER);
+            }
+            if let Some((reg, value)) = ea_commit {
+                self.set_a(reg, value);
+            }
+            let dc_val = self.d(dc);
+            // Destination - Dc, as the manual has it.
+            self.exec_cmp(size, dc_val, mem);
+            let v = if (dc_val & size.mask()) == (mem & size.mask()) {
+                self.d(du) & size.mask()
+            } else {
+                // The locked cycle writes the operand back unchanged.
+                self.set_d(dc, write_d_sized(dc_val, mem, size));
+                mem
+            };
+            match size {
+                Size::Byte => self.write_8(bus, addr, v as u8),
+                Size::Word => self.write_16(bus, addr, v as u16),
+                Size::Long => self.write_32(bus, addr, v),
+            }
+            self.trace_t0_68040_sync();
+            return 20;
         }
         if let Some((reg, value)) = ea_commit {
             self.set_a(reg, value);

@@ -74,6 +74,19 @@ pub fn ttr_matches_040(ttr: u32, addr: u32, supervisor: bool) -> bool {
     }
 }
 
+/// XNR: a 68060 ITT/DTT. Bit 14 set matches both privilege levels,
+/// otherwise bit 13 names the one it matches.
+pub fn ttr_matches_060(ttr: u32, addr: u32, supervisor: bool) -> bool {
+    if (ttr & TTR_ENABLE) == 0 {
+        return false;
+    }
+    let mask = (ttr >> TTR_ADDR_MASK_SHIFT) & 0xFF;
+    if ((addr ^ ttr) >> 24) & !mask != 0 {
+        return false;
+    }
+    ttr & 0x4000 != 0 || ((ttr >> 13) & 1 != 0) == supervisor
+}
+
 /// Check if transparent translation applies for the given access.
 ///
 /// For 68030: Checks TT0 and TT1.

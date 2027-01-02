@@ -57,6 +57,9 @@ pub enum MmuFaultCause {
     TableWalkBusError,
     /// Physical bus error on the access itself.
     AccessBusError,
+    /// XNR: a 68060 write refused by the W bit of a transparent translation
+    /// register, or by TC.DWO with translation off (FSLW bit TTR).
+    TtrWriteProtect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
