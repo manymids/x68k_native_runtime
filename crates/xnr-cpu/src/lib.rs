@@ -1283,6 +1283,28 @@ mod tests {
     }
 
     #[test]
+    fn cas_sets_the_flags_of_the_destination_less_dc() {
+        // CAS.L D0,D1,(A0) with 1 in memory and 2 in D0: 1 - 2 is negative
+        // and borrows (M68000PRM), and D0 takes the 1.
+        for model in [
+            CpuModel::Mc68ec030,
+            CpuModel::Mc68030,
+            CpuModel::Mc68040,
+            CpuModel::Mc68060,
+        ] {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x0ED0, 0x0040]);
+            bus.write_long(GuestAddr(0x3000), 1).unwrap();
+            cpu.set_sr(0x2700);
+            cpu.set_a(0, 0x3000);
+            cpu.set_d(0, 2);
+            let exit = cpu.step(&mut bus);
+            assert!(matches!(exit, RunExit::Stepped { .. }), "{model:?} {exit:?}");
+            assert_eq!(cpu.regs().sr & 0x1F, 0x09, "{model:?}");
+            assert_eq!(cpu.regs().d[0], 1, "{model:?}");
+        }
+    }
+
+    #[test]
     fn a_68060_drives_24_lines_and_a_060turbo_29() {
         let plain = M68kCpu::with_model(CpuModel::Mc68060);
         assert_eq!(plain.address_mask(), 0x00FF_FFFF);

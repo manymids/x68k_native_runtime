@@ -7,9 +7,10 @@ here (`44888e0`) changed nothing in `src/`; it left out the tests, the benches
 and the JIT's Cranelift dependencies. `git diff 44888e0 -- third_party/m68k-rs`
 shows every change since.
 
-Only the 68060 paths were changed. The 68000, 68EC030, 68030 and 68040 run the
-same code as before, and `tools/m68060/t_same.py` checks that they give the
-same results, cycles included.
+Only the 68060 paths were changed, with one exception: the flags of CAS and
+CAS2 on every model (below). Otherwise the 68000, 68EC030, 68030 and 68040 run
+the same code as before, and `tools/m68060/t_same.py` checks that they give
+the same results, cycles included.
 
 The changes make the 68060 agree with the 68060 extension of Musashi 4.60 in
 windows_x68k_mcp (by the author of XNR, GPL-2.0-or-later; checked there
@@ -25,7 +26,7 @@ the GPL-3.0-or-later of XNR:
 | `src/core/exceptions.rs` | the address error frame (format $A, written through the MMU), the FSLW for a transparent translation register, the exception cycles |
 | `src/core/cpu.rs`, `ea.rs`, `execute.rs`, `trace_jit.rs` | the M bit stays with S clear; the MMU is looked at when a TTR or TC.DWO is on with translation off; state for the cycle count |
 | `src/core/instructions/integer_arith.rs` | CHK sets only N |
-| `src/core/instructions/compare_swap.rs` | CAS reads first, then the misaligned trap; flags from memory minus Dc |
+| `src/core/instructions/compare_swap.rs` | 68060: CAS reads first, then the misaligned trap. All models: the flags of CAS and CAS2 are those of destination minus Dc (M68000PRM, as Musashi; upstream had Dc minus destination) |
 | `src/fpu/operations.rs` | FPCR and FPSR keep only the bits of the 68060 |
 | `src/mmu/mod.rs`, `translation.rs`, `ttr.rs` | TTR matching of the 68060 (S field, W bit) and TC.DWO with translation off |
 

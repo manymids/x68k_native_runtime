@@ -106,8 +106,9 @@ impl CpuCore {
         };
         let dc_val = self.d(dc);
 
-        // Flags are set as if CMP.<size> mem, Dc (i.e. Dc - mem).
-        self.exec_cmp(size, mem, dc_val);
+        // XNR: the flags are those of destination - Dc (M68000PRM, CAS; as
+        // Musashi). Upstream had Dc - destination.
+        self.exec_cmp(size, dc_val, mem);
 
         if (dc_val & size.mask()) == (mem & size.mask()) {
             // Compare succeeded: write update register to memory.
@@ -155,10 +156,11 @@ impl CpuCore {
         let dc1_val = self.d(dc1);
         let dc2_val = self.d(dc2);
 
-        // Compare first operand; if equal, compare second operand.
-        self.exec_cmp(size, mem1, dc1_val);
+        // Compare first operand; if equal, compare second operand. XNR: the
+        // flags are those of destination - Dc (M68000PRM, CAS2; as Musashi).
+        self.exec_cmp(size, dc1_val, mem1);
         if (dc1_val & size.mask()) == (mem1 & size.mask()) {
-            self.exec_cmp(size, mem2, dc2_val);
+            self.exec_cmp(size, dc2_val, mem2);
         }
 
         if (dc1_val & size.mask()) == (mem1 & size.mask())
