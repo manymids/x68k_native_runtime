@@ -187,6 +187,16 @@ impl RamBus {
             })
     }
 
+    /// The bytes of the local memory of a 060turbo board that an access of
+    /// `len` bytes at `address` is, when it is wholly there. The board looks
+    /// at 29 address lines; what is not its memory goes to the X68030's bus.
+    fn in_local(&self, address: GuestAddr, len: usize) -> Option<std::ops::Range<usize>> {
+        let local = self.local.as_ref()?;
+        let offset = (address.0 & xnr_types::LOCAL_MEMORY_LINES)
+            .checked_sub(xnr_types::LOCAL_MEMORY_BASE)? as usize;
+        (offset + len <= local.len()).then_some(offset..offset + len)
+    }
+
     /// The bytes of an access that begins there, when it is wholly in RAM.
     fn in_ram(&self, start: u32, len: usize) -> Option<std::ops::Range<usize>> {
         let start = start as usize;
@@ -214,11 +224,23 @@ impl RamBus {
     /// RAM changes nothing, so the CPU can look at an opcode with this and not
     /// read it twice.
     pub fn ram_word(&self, address: GuestAddr) -> Option<u16> {
+        if let Some(range) = self.in_local(address, 2) {
+            let local = self.local.as_ref()?;
+            return Some(u16::from_be_bytes([
+                local[range.start],
+                local[range.start + 1],
+            ]));
+        }
         self.ram_bytes(self.physical(address))
             .map(u16::from_be_bytes)
     }
 
     fn read<const N: usize>(&mut self, address: GuestAddr) -> Result<[u8; N], BusError> {
+        if let (Some(range), Some(local)) = (self.in_local(address, N), self.local.as_ref()) {
+            let mut bytes = [0; N];
+            bytes.copy_from_slice(&local[range]);
+            return Ok(bytes);
+        }
         let start = self.physical(address);
         if let Some(bytes) = self.ram_bytes(start) {
             return Ok(bytes);
@@ -257,6 +279,12 @@ impl RamBus {
 
     /// Nothing is written when not every byte has a place.
     fn write_bytes(&mut self, address: GuestAddr, bytes: &[u8]) -> Result<(), BusError> {
+        if let Some(range) = self.in_local(address, bytes.len()) {
+            if let Some(local) = self.local.as_mut() {
+                local[range].copy_from_slice(bytes);
+            }
+            return Ok(());
+        }
         let start = self.physical(address);
         if let Some(range) = self.in_ram(start, bytes.len()) {
             self.ram[range].copy_from_slice(bytes);
@@ -667,15 +695,20 @@ fn takes_words(address: u32) -> bool {
     !(0x400..PATTERNS).contains(&(address & 0xFFFF))
 }
 
+/// The address lines of the DMA controller.
+const DMA_LINES: u32 = 0x00FF_FFFF;
+
 /// The bus as the DMA controller sees it. The controller itself is not on it
-/// while it works.
+/// while it works. It drives 24 address lines, so the local memory of a
+/// 060turbo board is not there for it.
 impl dmac::DmaPort for RamBus {
     fn load(&mut self, address: u32) -> Option<u8> {
-        self.read_byte(GuestAddr(address)).ok()
+        self.read_byte(GuestAddr(address & DMA_LINES)).ok()
     }
 
     fn store(&mut self, address: u32, value: &[u8]) -> bool {
-        self.write_bytes(GuestAddr(address), value).is_ok()
+        self.write_bytes(GuestAddr(address & DMA_LINES), value)
+            .is_ok()
     }
 
     fn requests(&self, channel: usize) -> bool {

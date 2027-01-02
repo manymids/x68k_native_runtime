@@ -176,9 +176,9 @@ fn dispatch_group_f<B: AddressBus>(cpu: &mut CpuCore, bus: &mut B, opcode: u16) 
         } else {
             ((opcode >> 9) & 7) != 0
         } || !matches!(
-                cpu.cpu_type,
-                CpuType::M68EC040 | CpuType::M68LC040 | CpuType::M68040 | CpuType::M68060
-            );
+            cpu.cpu_type,
+            CpuType::M68EC040 | CpuType::M68LC040 | CpuType::M68040 | CpuType::M68060
+        );
         let is_cpsave = (opcode & 0xF1C0) == 0xF100
             && (cp_mode == 2 || (4..=6).contains(&cp_mode) || (cp_mode == 7 && cp_reg <= 1));
         let is_cprestore = (opcode & 0xF1C0) == 0xF140

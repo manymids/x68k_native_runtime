@@ -59,11 +59,7 @@ impl CpuCore {
         };
         let misalign_mask = if size == Size::Long { 3 } else { 1 };
         let is_060 = self.cpu_type == crate::core::types::CpuType::M68060;
-        if !is_060
-            && size != Size::Byte
-            && (addr & misalign_mask) != 0
-            && self.trap_unimpl_060()
-        {
+        if !is_060 && size != Size::Byte && (addr & misalign_mask) != 0 && self.trap_unimpl_060() {
             return self
                 .take_exception(bus, crate::core::exceptions::vector::UNIMPLEMENTED_INTEGER);
         }

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """t_m40_fpu.py N [SEED]: 68040 の FPU の命令 ($F200-$F3FF) を意味のある拡張ワードで作り、Musashi (oracle の m40) と
-Goose (harness の t30 --m40) に流して比べる。パック 10 進数はコードの後ろに正しい BCD を置いて読ませ、Musashi が
+XNR の m68k-rs (harness の --m40) に流して比べる。パック 10 進数はコードの後ろに正しい BCD を置いて読ませ、Musashi が
 文字列の外を読む k の場合は作らない。Musashi 自身が終わらない試験 (unnormal の割り算・平方根) は外して数える。"""
 import random, subprocess, sys, os
 N = int(sys.argv[1]); SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 FILT = (int(sys.argv[3], 16), int(sys.argv[4], 16)) if len(sys.argv) > 4 else None
 ORACLE = os.environ.get('ORACLE', 'tools/m68060/oracle/out60/m60f')
-GOOSE = os.environ.get('H60', 'tools/m68060/harness/target/release/m60-harness')
+HARNESS = os.environ.get('H60', 'tools/m68060/harness/target/release/m60-harness')
 names = [l.split()[1] for l in open(os.environ.get('OPMAP', os.path.join(os.path.dirname(ORACLE), 'opmap.txt')))]
-M40 = True   # 68040 (照合プログラムは -DM40、Goose は --m40)
-M60F = os.environ.get('M60F') == '1'   # FPU ありの 68060 (照合プログラムは m60f、Goose は --m60f)
+M40 = True   # 68040 (照合プログラムは -DM40、harness は --m40)
+M60F = os.environ.get('M60F') == '1'   # FPU ありの 68060 (照合プログラムは m60f、harness は --m60f)
 XX = 36 if M60F else 34
 EXCLUDE = set() if os.environ.get('FPU') == '1' or not M40 else {'040fpu0_32', '040fpu1_32'}
 ops = [i for i in range(65536) if names[i] not in EXCLUDE and (FILT is None or (i & FILT[0]) == FILT[1])]
@@ -197,7 +197,7 @@ a = run(ORACLE, tests)
 keep=[i for i in range(len(tests)) if a[i] is not None]
 hang=len(tests)-len(keep)
 tests=[tests[i] for i in keep]; a=[a[i] for i in keep]
-b = run(GOOSE, tests, (['--m60f'] if M60F else ['--m40']) + os.environ.get('HARGS', '').split())
+b = run(HARNESS, tests, (['--m60f'] if M60F else ['--m40']) + os.environ.get('HARGS', '').split())
 FIELDS = ['d0','d1','d2','d3','d4','d5','d6','d7','a0','a1','a2','a3','a4','a5','a6','a7','usp','isp','msp','sr','pc','vbr','sfc','dfc','cacr','caar','cyc','nw','tc','crpl','crpa','srpl','srpa','tt0','tt1','mmusr','pmmu']
 if M40:
     FIELDS += ['urp','srp','itt0','itt1','dtt0','dtt1','mmusr40','fpcr','fpsr','fpiar'] + ['fp%d%s' % (i, x) for i in range(8) for x in ('e', 'h', 'l')]
@@ -219,7 +219,7 @@ for i, t in enumerate(tests):
     if a[i] == 'skip': continue
     op = int(t.split()[38 + (XX if M40 else 0)], 16)
     # 060turbo: FPU の命令の読み書きが失敗すると、照合プログラムの Musashi060 は「やり直せない」として PC を命令の
-    # 先頭に戻して止まる (試験のバスは RAM と知らせないため)。goose はアクセスエラーにする。
+    # 先頭に戻して止まる (試験のバスは RAM と知らせないため)。m68k-rs はアクセスエラーにする。
     if M60F and a[i].split()[20] == t.split()[20] and b[i].split()[20] != t.split()[20]:
         failstop += 1; continue
     n = names[op]
@@ -227,7 +227,7 @@ for i, t in enumerate(tests):
     diff = [FIELDS[k] if k < len(FIELDS) else 'mem' for k in range(max(len(fa), len(fb))) if k >= len(fa) or k >= len(fb) or fa[k] != fb[k]]
     bad.setdefault(n, []).append((t, a[i], b[i], diff))
 print('Musashi060 fail-stop (known)', failstop) if M60F else None
-print('oracle-hang', hang, 'skipped', skipped, 'goose-hang', sum(1 for x in b if x is None));print('tests', len(tests), 'mismatch', sum(len(v) for v in bad.values()), 'handlers', len(bad))
+print('oracle-hang', hang, 'skipped', skipped, 'xnr-hang', sum(1 for x in b if x is None));print('tests', len(tests), 'mismatch', sum(len(v) for v in bad.values()), 'handlers', len(bad))
 for n, lst in sorted(bad.items(), key=lambda kv: -len(kv[1]))[:int(os.environ.get('SHOW', '25'))]:
     t, x, y, d = lst[0]
     print('%-22s %4d  diff=%s' % (n, len(lst), ','.join(sorted(set(d), key=d.index))[:60]))

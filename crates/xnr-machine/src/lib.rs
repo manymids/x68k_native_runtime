@@ -81,6 +81,9 @@ pub struct Hardware {
     /// Run the 68000 without the waits of the bus (the refresh of the DRAM
     /// and the slower devices), as XNR did before it had them.
     pub no_bus_waits: bool,
+    /// MiB of the local memory of a 060turbo board (16, 32, 64 or 128). 0 is
+    /// the board's 16. A model without the board has none.
+    pub local_mib: u32,
 }
 
 impl From<CpuModel> for Hardware {
@@ -234,6 +237,9 @@ pub struct RamBus {
     owed_wait40: u32,
     /// Places whose accesses by the CPU a debugger looks for.
     watch: Option<Box<watch::Watch>>,
+    /// The local memory of a 060turbo board at `$10000000`, which the CPU
+    /// sees through 29 address lines and the DMA controller does not see.
+    local: Option<Vec<u8>>,
 }
 
 impl RamBus {
@@ -289,6 +295,7 @@ impl RamBus {
             bus_waits: true,
             owed_wait40: 0,
             watch: None,
+            local: None,
         }
     }
 
@@ -546,6 +553,29 @@ impl RamBus {
         if hardware.mercury {
             self.map_mercury();
         }
+        if hardware.cpu.has_local_memory() {
+            self.map_local_memory(if hardware.local_mib == 0 {
+                xnr_types::LOCAL_MEMORY_SIZES[0]
+            } else {
+                hardware.local_mib
+            });
+        }
+    }
+
+    /// Map `mib` MiB of the local memory of a 060turbo board at
+    /// `$10000000`, all zero. A second call makes it anew.
+    pub fn map_local_memory(&mut self, mib: u32) {
+        self.local = Some(vec![0; mib as usize * 0x10_0000]);
+    }
+
+    /// The local memory of a 060turbo board, if the machine has one.
+    pub fn local_memory(&self) -> Option<&[u8]> {
+        self.local.as_deref()
+    }
+
+    /// The local memory of a 060turbo board, to change.
+    pub fn local_memory_mut(&mut self) -> Option<&mut [u8]> {
+        self.local.as_deref_mut()
     }
 
     /// Map the Mercury Unit at `$ECC000`. A second call keeps the registers.
@@ -912,6 +942,10 @@ keep!(RamBus {
     bus_waits,
     // What a debugger looks for, which is no part of the machine.
     watch,
+    // The local memory of a 060turbo board: the state keeps it apart, only
+    // where there is one, so that the states of other machines stay as they
+    // were.
+    local,
 });
 
 #[cfg(test)]
@@ -1126,5 +1160,54 @@ mod tests {
         bus.install_ipl(ipl_image(IPL_VECTOR_OFF, &[1, 2, 3, 4, 5, 6, 7, 8]))
             .unwrap();
         assert_eq!(bus.read_long(GuestAddr(6)).unwrap(), 0x0708_AB00);
+    }
+
+    #[test]
+    fn a_060turbo_has_local_memory_at_10000000_and_others_do_not() {
+        let mut bus = small();
+        bus.fit(Hardware::from(CpuModel::Mc060Turbo));
+        assert_eq!(bus.local_memory().map(<[u8]>::len), Some(16 << 20));
+        bus.write_long(GuestAddr(0x1000_0000), 0x1234_5678).unwrap();
+        bus.write_word(GuestAddr(0x10FF_FFFE), 0xABCD).unwrap();
+        assert_eq!(bus.read_long(GuestAddr(0x1000_0000)).unwrap(), 0x1234_5678);
+        // The board looks at 29 lines.
+        assert_eq!(bus.read_long(GuestAddr(0x3000_0000)).unwrap(), 0x1234_5678);
+        assert_eq!(bus.local_memory().unwrap()[0xFF_FFFE..], [0xAB, 0xCD]);
+        // Nothing of it is in the X68030's memory, which is at $000000.
+        assert_eq!(bus.read_long(GuestAddr(0)).unwrap(), 0);
+        // What is past it goes to the X68030's bus, on 24 lines.
+        bus.write_word(GuestAddr(0x1100_1000), 0x5A5A).unwrap();
+        assert_eq!(bus.read_word(GuestAddr(0x1000)).unwrap(), 0x5A5A);
+
+        let mut big = small();
+        big.fit(Hardware {
+            local_mib: 64,
+            ..Hardware::from(CpuModel::Mc060Turbo)
+        });
+        assert_eq!(big.local_memory().map(<[u8]>::len), Some(64 << 20));
+
+        for model in CpuModel::ALL {
+            if model == CpuModel::Mc060Turbo {
+                continue;
+            }
+            let mut other = small();
+            other.fit(Hardware::from(model));
+            assert!(other.local_memory().is_none(), "{model:?}");
+            other.write_word(GuestAddr(0x1000_1000), 0x1357).unwrap();
+            assert_eq!(other.read_word(GuestAddr(0x1000)).unwrap(), 0x1357);
+        }
+    }
+
+    #[test]
+    fn the_dma_controller_does_not_see_the_local_memory() {
+        use dmac::DmaPort;
+        let mut bus = small();
+        bus.fit(Hardware::from(CpuModel::Mc060Turbo));
+        bus.write_byte(GuestAddr(0x1000_0010), 0x77).unwrap();
+        bus.write_byte(GuestAddr(0x10), 0x11).unwrap();
+        assert_eq!(DmaPort::load(&mut bus, 0x1000_0010), Some(0x11));
+        assert!(DmaPort::store(&mut bus, 0x1000_0020, &[0x22]));
+        assert_eq!(bus.read_byte(GuestAddr(0x20)).unwrap(), 0x22);
+        assert_eq!(bus.read_byte(GuestAddr(0x1000_0020)).unwrap(), 0);
     }
 }

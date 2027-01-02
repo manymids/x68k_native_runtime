@@ -11,7 +11,7 @@ namespace XnrWindow
 {
     static class Program
     {
-        const string Usage = "xnr-window.exe [--games FOLDER] [--volume 0-100] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia,mercury] [--midi NAME|none] [--record FILE.wav] [--play GAME | --run ARGUMENTS OF xnr play...]";
+        const string Usage = "xnr-window.exe [--games FOLDER] [--volume 0-100] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040|68060|060turbo] [--ext sylvia,olivia,mercury] [--midi NAME|none] [--record FILE.wav] [--play GAME | --run ARGUMENTS OF xnr play...]";
 
         [STAThread]
         static int Main(string[] words)

@@ -306,7 +306,9 @@ fn main() {
         cyc += match batch.exit {
             CycleBatchExit::AlineTrap { .. } => cpu.take_aline_exception(&mut bus),
             CycleBatchExit::FlineTrap { .. } => cpu.take_fline_exception(&mut bus),
-            CycleBatchExit::TrapInstruction { trap_num } => cpu.take_trap_exception(&mut bus, trap_num),
+            CycleBatchExit::TrapInstruction { trap_num } => {
+                cpu.take_trap_exception(&mut bus, trap_num)
+            }
             CycleBatchExit::Breakpoint { .. } => cpu.take_bkpt_exception(&mut bus),
             CycleBatchExit::IllegalInstruction { .. } => cpu.take_illegal_exception(&mut bus),
             _ => 0,
@@ -345,7 +347,16 @@ fn main() {
         f.push(format!("{cyc}"));
         f.push(format!("{}", bus.order.len()));
         let mmu030 = if wide {
-            [v[28], v[29], v[30], v[31], v[32], v[33], v[34], v[35] & 0xFFFF]
+            [
+                v[28],
+                v[29],
+                v[30],
+                v[31],
+                v[32],
+                v[33],
+                v[34],
+                v[35] & 0xFFFF,
+            ]
         } else {
             [
                 cpu.mmu_tc,

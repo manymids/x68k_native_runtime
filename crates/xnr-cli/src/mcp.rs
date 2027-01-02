@@ -1767,7 +1767,7 @@ pub fn mcp_command(mut args: impl Iterator<Item = String>) -> ExitCode {
             "--before" => before.extend(args.next()),
             // The other options are read later, and these may stand among them.
             "--no-bus-wait" => rest.push(flag),
-            "--memory" | "--clock" | "--cpu" | "--ext" => {
+            "--memory" | "--clock" | "--cpu" | "--local-mem" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()))
             }
             "--layers" => {

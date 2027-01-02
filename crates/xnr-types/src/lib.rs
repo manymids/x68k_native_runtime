@@ -28,12 +28,13 @@ impl GuestAddr {
     }
 }
 
-/// The processor of the machine: the X68000's MC68000, or the MC68030 or
-/// MC68040 of an X68030 or an accelerator board.
+/// The processor of the machine: the X68000's MC68000, or the MC68030,
+/// MC68040 or MC68060 of an X68030 or an accelerator board.
 ///
 /// The X68030 itself has an MC68EC030 (no MMU) with a socket for an MC68882.
-/// The full MC68030 and the MC68040 are the CPUs of accelerator boards. The
-/// numbers in [`CpuModel::mpu_number`] are what the IOCS work keeps at `$0CBC`.
+/// The full MC68030, the MC68040 and the MC68060 are the CPUs of
+/// accelerator boards. The numbers in [`CpuModel::mpu_number`] are what the
+/// IOCS work keeps at `$0CBC`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CpuModel {
     /// MC68000. 24 address lines, no coprocessor interface.
@@ -47,16 +48,23 @@ pub enum CpuModel {
     Mc68030,
     /// MC68040 with its MMU and FPU.
     Mc68040,
+    /// MC68060 with no FPU and no MMU (an MC68EC060).
+    Mc68060,
+    /// The MC68060 of a 060turbo board: FPU, MMU, and the local memory of the
+    /// board at `$10000000`.
+    Mc060Turbo,
 }
 
 impl CpuModel {
     /// Every model, in the order of their names.
-    pub const ALL: [CpuModel; 5] = [
+    pub const ALL: [CpuModel; 7] = [
         CpuModel::Mc68000,
         CpuModel::Mc68ec030,
         CpuModel::Mc68ec030Fpu,
         CpuModel::Mc68030,
         CpuModel::Mc68040,
+        CpuModel::Mc68060,
+        CpuModel::Mc060Turbo,
     ];
 
     /// The name that `--cpu` takes.
@@ -67,6 +75,8 @@ impl CpuModel {
             CpuModel::Mc68ec030Fpu => "68ec030+fpu",
             CpuModel::Mc68030 => "68030",
             CpuModel::Mc68040 => "68040",
+            CpuModel::Mc68060 => "68060",
+            CpuModel::Mc060Turbo => "060turbo",
         }
     }
 
@@ -80,17 +90,20 @@ impl CpuModel {
             "68ec030+fpu" | "68ec030+68882" | "x68030+fpu" => CpuModel::Mc68ec030Fpu,
             "68030" | "030" => CpuModel::Mc68030,
             "68040" | "040" => CpuModel::Mc68040,
+            "68060" | "060" | "68ec060" | "ec060" => CpuModel::Mc68060,
+            "060turbo" | "060-turbo" | "68060turbo" => CpuModel::Mc060Turbo,
             _ => return None,
         })
     }
 
     /// What the IOCS work keeps at `$0CBC`: 0 for the 68000, 3 for a 68030,
-    /// 4 for a 68040.
+    /// 4 for a 68040, 6 for a 68060.
     pub fn mpu_number(self) -> u8 {
         match self {
             CpuModel::Mc68000 => 0,
             CpuModel::Mc68ec030 | CpuModel::Mc68ec030Fpu | CpuModel::Mc68030 => 3,
             CpuModel::Mc68040 => 4,
+            CpuModel::Mc68060 | CpuModel::Mc060Turbo => 6,
         }
     }
 
@@ -98,13 +111,16 @@ impl CpuModel {
     pub fn has_fpu(self) -> bool {
         matches!(
             self,
-            CpuModel::Mc68ec030Fpu | CpuModel::Mc68030 | CpuModel::Mc68040
+            CpuModel::Mc68ec030Fpu | CpuModel::Mc68030 | CpuModel::Mc68040 | CpuModel::Mc060Turbo
         )
     }
 
     /// Whether the CPU has an MMU.
     pub fn has_mmu(self) -> bool {
-        matches!(self, CpuModel::Mc68030 | CpuModel::Mc68040)
+        matches!(
+            self,
+            CpuModel::Mc68030 | CpuModel::Mc68040 | CpuModel::Mc060Turbo
+        )
     }
 
     /// Whether the CPU drives 32 address lines. A 68000 drives 24.
@@ -113,12 +129,24 @@ impl CpuModel {
     }
 
     /// The clock in MHz that the machine has unless it is given one: 10 for
-    /// the X68000, 25 for the X68030 and for the boards.
+    /// the X68000, 25 for the X68030 and the 68030 and 68040 boards, 50 for
+    /// the 68060.
     pub fn default_clock_mhz(self) -> u32 {
         match self {
             CpuModel::Mc68000 => 10,
+            CpuModel::Mc68060 | CpuModel::Mc060Turbo => 50,
             _ => 25,
         }
+    }
+
+    /// Whether this is a 68060.
+    pub fn is_060(self) -> bool {
+        matches!(self, CpuModel::Mc68060 | CpuModel::Mc060Turbo)
+    }
+
+    /// Whether the board has local memory at [`LOCAL_MEMORY_BASE`].
+    pub fn has_local_memory(self) -> bool {
+        self == CpuModel::Mc060Turbo
     }
 
     /// The address mask of the CPU's own bus.
@@ -141,6 +169,17 @@ impl AddressMask {
     /// MC68030 and MC68040: 32 address lines.
     pub const FULL: AddressMask = AddressMask(0xFFFF_FFFF);
 }
+
+/// Where the local memory of a 060turbo board begins. The board decodes 29
+/// address lines: what is not local memory is the 24-bit bus of the X68030.
+pub const LOCAL_MEMORY_BASE: u32 = 0x1000_0000;
+
+/// The address lines that a 060turbo board decodes.
+pub const LOCAL_MEMORY_LINES: u32 = 0x1FFF_FFFF;
+
+/// The sizes of local memory in MiB that a 060turbo board takes. 16 unless it
+/// is given another.
+pub const LOCAL_MEMORY_SIZES: [u32; 4] = [16, 32, 64, 128];
 
 #[cfg(test)]
 mod tests {
@@ -165,6 +204,13 @@ mod tests {
         assert_eq!(CpuModel::Mc68040.mpu_number(), 4);
         assert!(!CpuModel::Mc68ec030.has_fpu());
         assert!(CpuModel::Mc68ec030Fpu.has_fpu());
+        assert_eq!(CpuModel::Mc68060.mpu_number(), 6);
+        assert!(!CpuModel::Mc68060.has_fpu() && !CpuModel::Mc68060.has_mmu());
+        assert!(CpuModel::Mc060Turbo.has_fpu() && CpuModel::Mc060Turbo.has_mmu());
+        assert!(CpuModel::Mc060Turbo.has_local_memory());
+        assert!(!CpuModel::Mc68060.has_local_memory());
+        assert_eq!(CpuModel::from_name("060TURBO"), Some(CpuModel::Mc060Turbo));
+        assert_eq!(CpuModel::Mc68060.default_clock_mhz(), 50);
     }
 
     #[test]

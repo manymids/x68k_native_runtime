@@ -74,6 +74,13 @@ fn shape(machine: &Started) -> u64 {
         dos.map_or(0, Keep::shape),
         dos.map_or(0, |dos| dos.shape_of_files()),
     ];
+    // A 060turbo board's local memory, by its size. Other machines have none
+    // and their states are as before.
+    if let Some(local) = machine.bus.local_memory() {
+        let mut parts = parts.to_vec();
+        parts.push(local.len() as u64);
+        return shape_of("state 060turbo", &parts);
+    }
     shape_of("state", &parts)
 }
 
@@ -95,6 +102,9 @@ pub(crate) fn save(machine: &Started, about: &[u8]) -> Result<Vec<u8>, StateErro
     dos.put_files(&mut out)?;
     machine.cpu.store(&mut out);
     machine.bus.store(&mut out);
+    if let Some(local) = machine.bus.local_memory() {
+        out.extend_from_slice(local);
+    }
     machine.service.store(&mut out);
     dos.store(&mut out);
     let whole = sum(&[&out[start..]]).to_le_bytes();
@@ -132,6 +142,9 @@ pub(crate) fn load(machine: &mut Started, about: &[u8], state: &[u8]) -> Result<
 fn take(machine: &mut Started, from: &mut Source) -> Result<(), Broken> {
     machine.cpu.restore(from)?;
     machine.bus.take_back(from)?;
+    if let Some(local) = machine.bus.local_memory_mut() {
+        local.copy_from_slice(from.take(local.len())?);
+    }
     machine.service.restore(from)?;
     machine.service.output.clear();
     machine.service.dos_mut().ok_or(Broken)?.restore(from)?;

@@ -16,6 +16,9 @@ members = [
     "crates/xnr-hub",
     "crates/xnr-linux",
 ]
+# The copy of the CPU core is a dependency, not a crate of XNR: its lints and
+# tests stay its own.
+exclude = ["third_party/m68k-rs"]
 
 [workspace.package]
 version = "0.0.1"

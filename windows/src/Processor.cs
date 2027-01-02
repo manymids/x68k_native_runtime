@@ -10,7 +10,7 @@ namespace XnrWindow
     {
         public const string Default = "68000";
         /// <summary>What `--cpu` has.</summary>
-        public static readonly string[] Models = { "68000", "68ec030", "68ec030+fpu", "68030", "68040" };
+        public static readonly string[] Models = { "68000", "68ec030", "68ec030+fpu", "68030", "68040", "68060", "060turbo" };
         /// <summary>What `--ext` has.</summary>
         public static readonly string[] Engines = { "sylvia", "olivia", "mercury" };
 

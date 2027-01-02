@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""t_m30.py N [SEED] [OPMASK OPMATCH]: N 個の 1 命令試験を Musashi (oracle) と Goose (harness) に流して比べる。"""
+"""t_m60.py N [SEED] [OPMASK OPMATCH]: N 個の 1 命令試験を Musashi060 (oracle) と XNR の m68k-rs (harness) に流して比べる。"""
 import random, subprocess, sys, os
 N = int(sys.argv[1]); SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 FILT = (int(sys.argv[3], 16), int(sys.argv[4], 16)) if len(sys.argv) > 4 else None
 ORACLE = os.environ.get('ORACLE', 'tools/m68060/oracle/out60/m60')
-GOOSE = os.environ.get('H60', 'tools/m68060/harness/target/release/m60-harness')
+HARNESS = os.environ.get('H60', 'tools/m68060/harness/target/release/m60-harness')
 names = [l.split()[1] for l in open(os.environ.get('OPMAP', os.path.join(os.path.dirname(ORACLE), 'opmap.txt')))]
-M60F = os.environ.get('M60F') == '1'   # FPU ありの 68060 (060turbo。照合プログラムは m60f、Goose は --m60f)
-M60 = os.environ.get('M60') == '1' or M60F   # 68060 (照合プログラムは windows_x68k_mcp の Musashi を -DM60、Goose は --m60)
-M40 = os.environ.get('M40') == '1' or M60   # 68040 (照合プログラムは -DM40、Goose は --m40)
+M60F = os.environ.get('M60F') == '1'   # FPU ありの 68060 (060turbo。照合プログラムは m60f、harness は --m60f)
+M60 = os.environ.get('M60') == '1' or M60F   # 68060 (照合プログラムは windows_x68k_mcp の Musashi を -DM60、harness は --m60)
+M40 = os.environ.get('M40') == '1' or M60   # 68040 (照合プログラムは -DM40、harness は --m40)
 X = 36 if M60 else 34 if M40 else 0
 EXCLUDE = set() if os.environ.get('FPU') == '1' or not M40 or M60 else {'040fpu0_32', '040fpu1_32'}
 ops = [i for i in range(65536) if names[i] not in EXCLUDE and (FILT is None or (i & FILT[0]) == FILT[1])]
@@ -119,7 +119,7 @@ a = run(ORACLE, tests)
 keep = [i for i in range(len(tests)) if a[i] is not None]
 hang = len(tests) - len(keep)
 tests = [tests[i] for i in keep]; a = [a[i] for i in keep]
-b = run(GOOSE, tests, (['--m60f'] if M60F else ['--m60'] if M60 else ['--m40'] if M40 else []) + os.environ.get('HARGS', '').split())
+b = run(HARNESS, tests, (['--m60f'] if M60F else ['--m60'] if M60 else ['--m40'] if M40 else []) + os.environ.get('HARGS', '').split())
 b = [x if x is not None else 'HANG' for x in b]
 FIELDS = ['d0','d1','d2','d3','d4','d5','d6','d7','a0','a1','a2','a3','a4','a5','a6','a7','usp','isp','msp','sr','pc','vbr','sfc','dfc','cacr','caar','cyc','nw','tc','crpl','crpa','srpl','srpa','tt0','tt1','mmusr','pmmu']
 if M40:
@@ -135,8 +135,8 @@ def known_difference(op):
     return 'F-line, no FPU (XEiJ)' if ((op >> 9) & 7) != 0 else 'PMOVE, 68EC030 (XEiJ)'
 def no_msp(line):
     # 68060 に MSP はない。照合プログラムの MSP は前の試験の残り (Musashi の sp[6]) なので比べない。
-    # サイクル数も比べない: Musashi の 68060 は 68040 の表を使い、goose は MC68060UM の表を使う
-    # (goose の 68060 のサイクル数は test_core の test_m60_cycles で表の値と比べる)。
+    # サイクル数も比べない: Musashi の 68060 は 68040 の表を使い、XNR は MC68060UM の表を使う
+    # (XNR の 68060 のサイクル数は xnr-cpu の a_68060_takes_the_cycles_of_its_manual で表の値と比べる)。
     f = line.split()
     if len(f) > 18: f[18] = '-'
     if len(f) > 26: f[26] = '-'
@@ -189,7 +189,7 @@ for i, t in enumerate(tests):
     why = known_difference(op)
     # 060turbo: FPU の命令の読み書きが失敗すると、照合プログラムの Musashi060 は「やり直せない」として PC を命令の
     # 先頭に戻して止まる (試験のバスは RAM と知らせないため。エミュレータの本体では RAM なら普通のアクセスエラー)。
-    # goose はアクセスエラーにする。
+    # m68k-rs はアクセスエラーにする。
     if M60F and (op & 0xF000) == 0xF000 and a[i].split()[20] == t.split()[20] and b[i].split()[20] != t.split()[20]: why = 'FPU fault, Musashi060 fail-stop'
     if not why and M60: why = known_060(names[op], t, a[i], b[i])
     if why:

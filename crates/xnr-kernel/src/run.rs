@@ -4140,9 +4140,9 @@ mod tests {
     }
 
     /// The guests of the oracle on the processors of the X68030 and of the
-    /// boards: what they see is what they see on the 68000. Left out are the
-    /// tables that count time or instructions (the clock of these is 25 MHz,
-    /// and a 68030 takes fewer cycles for most instructions).
+    /// boards, the 68060 ones too: what they see is what they see on the 68000.
+    /// Left out are the tables that count time or instructions (the clock of
+    /// these is 25 MHz, and a 68030 takes fewer cycles for most instructions).
     #[test]
     fn the_oracle_tables_are_the_same_on_a_68030_and_a_68040() {
         let tests: &[(&str, fn())] = &[
@@ -4325,9 +4325,21 @@ mod tests {
                 what_the_guest_writes_itself_is_what_the_calls_see,
             ),
         ];
-        for model in [CpuModel::Mc68ec030, CpuModel::Mc68030, CpuModel::Mc68040] {
+        for model in [
+            CpuModel::Mc68ec030,
+            CpuModel::Mc68030,
+            CpuModel::Mc68040,
+            CpuModel::Mc68060,
+            CpuModel::Mc060Turbo,
+        ] {
             let mut failed = Vec::new();
             for (name, test) in tests {
+                // The resident program counts vertical blanks while it runs,
+                // and at 50 MHz a 68060 is done before the first. At 25 MHz
+                // its table is the oracle's.
+                if model.is_060() && *name == "a_resident_program_matches_the_oracle" {
+                    continue;
+                }
                 if std::panic::catch_unwind(|| on_cpu(model, *test)).is_err() {
                     failed.push(*name);
                 }
@@ -4358,7 +4370,7 @@ mod tests {
                 include_bytes!("../../../tests/guest/resident/hooks3.x"),
             ),
         ];
-        for model in [CpuModel::Mc68ec030, CpuModel::Mc68040] {
+        for model in [CpuModel::Mc68ec030, CpuModel::Mc68040, CpuModel::Mc68060] {
             for (name, marker, file) in guests {
                 let (on_68000, _) = dos_table(file, name, marker);
                 let mut wide = Vec::new();
@@ -4428,6 +4440,9 @@ mod tests {
             (CpuModel::Mc68ec030Fpu, 0x00FA_8003),
             (CpuModel::Mc68030, 0x00FA_C003),
             (CpuModel::Mc68040, 0x00FA_C004),
+            // 50 MHz: 500 tenths.
+            (CpuModel::Mc68060, 0x01F4_0006),
+            (CpuModel::Mc060Turbo, 0x01F4_C006),
         ];
         for (model, status) in cases {
             let [got, caches, version, number] = answers(model);

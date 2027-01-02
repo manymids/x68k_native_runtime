@@ -5,9 +5,15 @@
 //! [`RamBus`], run inside the core.
 //!
 //! The core runs as the processor that [`CpuModel`] names. A wide model (68030,
-//! 68040) has 32 address lines, but with no memory board this machine decodes
-//! 24 of them, as on the X68000: programs keep other things in the high byte of
-//! a pointer, and the vectors that nobody took have their number there.
+//! 68040, 68060) has 32 address lines, but with no memory board this machine
+//! decodes 24 of them, as on the X68000: programs keep other things in the high
+//! byte of a pointer, and the vectors that nobody took have their number there.
+//! A 060turbo board decodes 29, for its local memory at `$10000000`.
+//!
+//! The 68060 dropped some instructions from silicon (MOVEP, CHK2/CMP2, CAS2,
+//! 64-bit MULx.L and DIVx.L, and part of the FPU), and on a real board the
+//! driver of the board emulates them. XNR does the work of the OS, and here
+//! the core runs them itself, as if that driver were there.
 //! From the 68020 on
 //! an exception frame has a format word after the PC; [`M68kCpu::push_frame`]
 //! and [`M68kCpu::pop_frame`] write and read the frame of the model.
@@ -78,6 +84,32 @@ fn core_type(model: CpuModel) -> CpuType {
         CpuModel::Mc68ec030 | CpuModel::Mc68ec030Fpu => CpuType::M68EC030,
         CpuModel::Mc68030 => CpuType::M68030,
         CpuModel::Mc68040 => CpuType::M68040,
+        CpuModel::Mc68060 | CpuModel::Mc060Turbo => CpuType::M68060,
+    }
+}
+
+/// PCR of an MC68EC060 (no FPU, which shows as PCR.DFP) and of the
+/// MC68060 of a 060turbo board: identification, revision 1.
+const PCR_EC060: u32 = 0x0431_0102;
+const PCR_060: u32 = 0x0430_0100;
+
+/// Set the parts of the core that its type does not say.
+fn fit_core(core: &mut CpuCore, model: CpuModel) {
+    // The 040 has its FPU inside; for a 68030 it is the MC68882.
+    core.fpu_present = model.has_fpu();
+    core.address_mask = address_lines(model);
+    if model.is_060() {
+        core.has_pmmu = model.has_mmu();
+        core.emulate_unimplemented_060 = true;
+    }
+}
+
+/// The address lines that the machine of `model` decodes.
+fn address_lines(model: CpuModel) -> u32 {
+    if model.has_local_memory() {
+        xnr_types::LOCAL_MEMORY_LINES
+    } else {
+        ADDRESS_LINES
     }
 }
 
@@ -90,9 +122,10 @@ impl M68kCpu {
     pub fn with_model(model: CpuModel) -> Self {
         let mut core = CpuCore::new();
         core.set_cpu_type(core_type(model));
-        // The 040 has its FPU inside; for a 68030 it is the MC68882.
-        core.fpu_present = model.has_fpu();
-        core.address_mask = ADDRESS_LINES;
+        fit_core(&mut core, model);
+        if model.is_060() {
+            core.pcr = if model.has_fpu() { PCR_060 } else { PCR_EC060 };
+        }
         Self { core, model }
     }
 
@@ -151,6 +184,15 @@ impl M68kCpu {
 
     pub fn reset(&mut self, bus: &mut RamBus) {
         self.core.reset(&mut CoreBus(bus));
+        // A reset keeps the identification of PCR and clears its writable
+        // bits; an EC060 shows its FPU as disabled.
+        if self.model.is_060() {
+            self.core.pcr = if self.model.has_fpu() {
+                PCR_060
+            } else {
+                PCR_EC060
+            };
+        }
     }
 
     /// Caches that the guest asked to clear (CACR strobes, CINV, CPUSH) since
@@ -170,7 +212,10 @@ impl M68kCpu {
         let cacr = self.core.cacr;
         match self.model {
             CpuModel::Mc68000 => (false, false),
-            CpuModel::Mc68040 => (cacr & CACR_040_DC != 0, cacr & CACR_040_IC != 0),
+            // The 68060 has its cache enables where the 68040 has them.
+            CpuModel::Mc68040 | CpuModel::Mc68060 | CpuModel::Mc060Turbo => {
+                (cacr & CACR_040_DC != 0, cacr & CACR_040_IC != 0)
+            }
             _ => (cacr & CACR_030_ED != 0, cacr & CACR_030_EI != 0),
         }
     }
@@ -180,7 +225,9 @@ impl M68kCpu {
     pub fn set_caches(&mut self, data: bool, instructions: bool) {
         let (dc, ic, clear) = match self.model {
             CpuModel::Mc68000 => return,
-            CpuModel::Mc68040 => (CACR_040_DC, CACR_040_IC, 0),
+            CpuModel::Mc68040 | CpuModel::Mc68060 | CpuModel::Mc060Turbo => {
+                (CACR_040_DC, CACR_040_IC, 0)
+            }
             _ => (CACR_030_ED, CACR_030_EI, CACR_030_CD | CACR_030_CI),
         };
         let mut cacr = self.core.cacr & !(dc | ic);
@@ -198,7 +245,7 @@ impl M68kCpu {
         let level = bus.pending_interrupt().unwrap_or(0);
         if let Some(pc) = self.user_wide_pc(level) {
             // Both looks below start from the opcode. In RAM it is read once.
-            let opcode = bus.ram_word(GuestAddr(pc & ADDRESS_LINES));
+            let opcode = bus.ram_word(GuestAddr(pc & self.core.address_mask));
             if let Some(call) = self.user_dos_call(bus, pc, opcode) {
                 return RunExit::Gateway(call);
             }
@@ -292,7 +339,7 @@ impl M68kCpu {
     ) -> Option<GatewayCall> {
         let opcode = match opcode {
             Some(opcode) => opcode,
-            None => bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?,
+            None => bus.read_word(GuestAddr(pc & self.core.address_mask)).ok()?,
         };
         if opcode & 0xFF80 != 0xFF00 {
             return None;
@@ -310,13 +357,14 @@ impl M68kCpu {
         let sr = self.core.get_sr();
         let opcode = match opcode {
             Some(opcode) => opcode,
-            None => bus.read_word(GuestAddr(pc & ADDRESS_LINES)).ok()?,
+            None => bus.read_word(GuestAddr(pc & self.core.address_mask)).ok()?,
         };
         if opcode & 0xFFC0 != 0x40C0 {
             return None;
         }
         let (mode, reg) = ((opcode >> 3) & 7, usize::from(opcode & 7));
-        let word = |bus: &mut RamBus, at: u32| bus.read_word(GuestAddr(at & ADDRESS_LINES)).ok();
+        let lines = self.core.address_mask;
+        let word = |bus: &mut RamBus, at: u32| bus.read_word(GuestAddr(at & lines)).ok();
         let mut next = pc.wrapping_add(2);
         let target = match mode {
             0 => None,
@@ -376,7 +424,8 @@ impl M68kCpu {
                 if at & 1 != 0 {
                     return None;
                 }
-                bus.write_word(GuestAddr(at & ADDRESS_LINES), sr).ok()?;
+                bus.write_word(GuestAddr(at & self.core.address_mask), sr)
+                    .ok()?;
                 match mode {
                     3 => self.core.set_a(reg, at.wrapping_add(2)),
                     4 => self.core.set_a(reg, at),
@@ -479,9 +528,13 @@ impl Keep for M68kCpu {
         if core.cpu_type != core_type(self.model) {
             return Err(Broken);
         }
+        // A 68060 of a board and an EC060 are one type of the core: the
+        // identification in PCR tells them apart.
+        if self.model.is_060() && (core.pcr >> 16) != (self.core.pcr >> 16) {
+            return Err(Broken);
+        }
         self.core = core;
-        self.core.fpu_present = self.model.has_fpu();
-        self.core.address_mask = ADDRESS_LINES;
+        fit_core(&mut self.core, self.model);
         Ok(())
     }
 
@@ -521,6 +574,15 @@ const CACR_040_DC: u32 = 1 << 31;
 /// Bytes of a frame of `format`, the high 4 bits of the format word. Formats
 /// that a model does not write are refused, as `RTE` refuses them.
 fn frame_bytes(model: CpuModel, format: u16) -> Option<u32> {
+    if model.is_060() {
+        // MC68060UM 8.4: 0, 2, 3 and 4; format 1 is taken and thrown away.
+        return Some(match format {
+            0x0 | 0x1 => 8,
+            0x2 | 0x3 => 12,
+            0x4 => 16,
+            _ => return None,
+        });
+    }
     let is_040 = model == CpuModel::Mc68040;
     Some(match format {
         0x0 | 0x1 => 8,
@@ -1218,5 +1280,166 @@ mod tests {
         assert_eq!(same.pc(), cpu.pc());
         let mut other = M68kCpu::new();
         assert!(other.restore(&mut Source(&kept)).is_err());
+    }
+
+    #[test]
+    fn a_68060_drives_24_lines_and_a_060turbo_29() {
+        let plain = M68kCpu::with_model(CpuModel::Mc68060);
+        assert_eq!(plain.address_mask(), 0x00FF_FFFF);
+        assert_eq!(plain.frame_len(), 8);
+        let turbo = M68kCpu::with_model(CpuModel::Mc060Turbo);
+        assert_eq!(turbo.address_mask(), 0x1FFF_FFFF);
+        assert_eq!(turbo.frame_len(), 8);
+    }
+
+    #[test]
+    fn the_060turbo_reaches_its_local_memory() {
+        // MOVE.L D0,$10000000.L; MOVE.L $30000000.L,D1
+        let words = [0x23C0, 0x1000, 0x0000, 0x2239, 0x3000, 0x0000];
+        let (mut cpu, mut bus) = boot_as(CpuModel::Mc060Turbo, 0x400, &words);
+        bus.map_local_memory(16);
+        cpu.set_d(0, 0xCAFE_F00D);
+        for _ in 0..2 {
+            let exit = cpu.step(&mut bus);
+            assert!(matches!(exit, RunExit::Stepped { .. }), "{exit:?}");
+        }
+        assert_eq!(cpu.regs().d[1], 0xCAFE_F00D);
+        assert_eq!(bus.local_memory().unwrap()[..4], [0xCA, 0xFE, 0xF0, 0x0D]);
+        assert_eq!(bus.read_long(GuestAddr(0)).unwrap(), 0x0000_8000);
+    }
+
+    #[test]
+    fn the_fpu_of_the_060turbo_runs() {
+        let (mut cpu, mut bus) = boot_as(CpuModel::Mc060Turbo, 0x400, &FPU_SUM);
+        for _ in 0..3 {
+            let exit = cpu.step(&mut bus);
+            assert!(matches!(exit, RunExit::Stepped { .. }), "{exit:?}");
+        }
+        assert_eq!(cpu.regs().d[0], 5);
+    }
+
+    #[test]
+    fn on_a_68060_without_an_fpu_its_words_take_vector_11_with_frame_4() {
+        let (mut cpu, mut bus) = boot_as(CpuModel::Mc68060, 0x400, &FPU_SUM);
+        bus.write_long(GuestAddr(11 * 4), 0x3000).unwrap();
+        cpu.set_sr(0x2700);
+        cpu.set_a(7, 0x7000);
+        let exit = cpu.step(&mut bus);
+        assert!(matches!(exit, RunExit::Stepped { .. }), "{exit:?}");
+        assert_eq!(cpu.pc(), GuestAddr(0x3000));
+        let sp = cpu.regs().a[7];
+        assert_eq!(sp, 0x7000 - 16);
+        assert_eq!(bus.read_word(GuestAddr(sp)).unwrap(), 0x2700);
+        assert_eq!(bus.read_word(GuestAddr(sp + 6)).unwrap(), 0x402C);
+        // The address of the instruction, as the FPSP wants it.
+        assert_eq!(bus.read_long(GuestAddr(sp + 12)).unwrap(), 0x400);
+    }
+
+    #[test]
+    fn a_68060_does_what_its_board_driver_would_for_dropped_instructions() {
+        // MULU.L D0,D1:D2, which the 68060 leaves to software.
+        for model in [CpuModel::Mc68060, CpuModel::Mc060Turbo] {
+            let (mut cpu, mut bus) = boot_as(model, 0x400, &[0x4C00, 0x2401]);
+            cpu.set_d(0, 0x0001_0000);
+            cpu.set_d(2, 0x0001_0000);
+            let exit = cpu.step(&mut bus);
+            assert!(
+                matches!(exit, RunExit::Stepped { .. }),
+                "{model:?} {exit:?}"
+            );
+            assert_eq!((cpu.regs().d[1], cpu.regs().d[2]), (1, 0), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn the_caches_of_a_68060_follow_cacr() {
+        for model in [CpuModel::Mc68060, CpuModel::Mc060Turbo] {
+            let mut cpu = M68kCpu::with_model(model);
+            assert_eq!(cpu.caches(), (false, false));
+            cpu.set_caches(true, true);
+            assert_eq!(cpu.caches(), (true, true), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn a_state_of_a_68060_comes_back_only_into_the_same_model() {
+        let (mut cpu, mut bus) = boot_as(CpuModel::Mc060Turbo, 0x400, &FPU_SUM);
+        cpu.step(&mut bus);
+        let mut kept = Vec::new();
+        cpu.store(&mut kept);
+        let mut same = M68kCpu::with_model(CpuModel::Mc060Turbo);
+        same.restore(&mut Source(&kept)).unwrap();
+        assert_eq!(same.pc(), cpu.pc());
+        for other in [CpuModel::Mc68040, CpuModel::Mc68060] {
+            let mut other = M68kCpu::with_model(other);
+            assert!(other.restore(&mut Source(&kept)).is_err());
+        }
+    }
+    /// MC68060UM section 10, one instruction at a time, as goose counts them.
+    #[test]
+    fn a_68060_takes_the_cycles_of_its_manual() {
+        let cases: &[(&str, u16, &[u16], u32)] = &[
+            ("NOP", 0x2700, &[0x4E71], 9),
+            ("MOVE.L D0,D1", 0x2700, &[0x2200], 1),
+            ("MOVE.L (A0),(A1)", 0x2700, &[0x2290], 2),
+            ("MOVE.L #imm,(d16,A1)", 0x2700, &[0x237C, 0, 1, 8], 2),
+            ("ADD.L D0,D1", 0x2700, &[0xD280], 1),
+            ("MULU.W D0,D1", 0x2700, &[0xC2C0], 2),
+            ("DIVU.L D1,D0", 0x2700, &[0x4C41, 0x0000], 38),
+            ("BNE.S not taken", 0x2704, &[0x6604], 1),
+            ("BNE.S fwd taken", 0x2700, &[0x6604], 7),
+            ("BNE.S back taken", 0x2700, &[0x66FC], 3),
+            ("DBF loop", 0x2700, &[0x51C8, 0xFFFE], 3),
+            ("DBF fall", 0x2700, &[0x51CC, 0xFFFE], 7),
+            ("MOVEM.L (A0)+,D0-D3", 0x2700, &[0x4CD8, 0x000F], 4),
+            (
+                "MOVEM.L D0-D3,(d8,A0,D0.W)",
+                0x2700,
+                &[0x48F0, 0x000F, 0x0000],
+                5,
+            ),
+            ("MOVEC D0,VBR", 0x2700, &[0x4E7B, 0x0801], 12),
+            ("MOVEC CACR,D0", 0x2700, &[0x4E7A, 0x0002], 14),
+            ("RTS", 0x2700, &[0x4E75], 7),
+            ("LEA (d8,A0,D0.W),A1", 0x2700, &[0x43F0, 0x0000], 1),
+            ("LEA full", 0x2700, &[0x43F0, 0x0110], 2),
+            ("LEA memind", 0x2700, &[0x43F0, 0x0111], 4),
+            ("JSR (A0)", 0x2700, &[0x4E90], 5),
+            ("JMP (xxx).W", 0x2700, &[0x4EF8, 0x2100], 3),
+            ("ORI #,SR", 0x2700, &[0x007C, 0x0700], 5),
+            ("MOVE #,SR", 0x2700, &[0x46FC, 0x2700], 12),
+            ("BFEXTU D0{0:8},D1", 0x2700, &[0xE9C0, 0x1008], 6),
+            ("BFEXTU 5 bytes", 0x2700, &[0xE9D0, 0x1100], 8),
+            ("CHK out of range", 0x2700, &[0x4583], 20),
+            ("RESET", 0x2700, &[0x4E70], 520),
+            ("FADD.X FP1,FP0", 0x2700, &[0xF200, 0x0422], 3),
+            ("FDIV.X FP2,FP0", 0x2700, &[0xF200, 0x0820], 37),
+            ("FSQRT.X FP2,FP2", 0x2700, &[0xF200, 0x0904], 68),
+        ];
+        for (name, sr, words, want) in cases {
+            let (mut cpu, mut bus) = boot_as(CpuModel::Mc060Turbo, 0x2000, words);
+            for v in 0..64 {
+                bus.write_long(GuestAddr(v * 4), 0x4000).unwrap();
+            }
+            bus.write_word(GuestAddr(0x4000), 0x4E71).unwrap();
+            bus.write_long(GuestAddr(0x8000), 0x2100).unwrap();
+            cpu.set_pc(GuestAddr(0x2000));
+            cpu.set_sr(*sr);
+            cpu.set_a(7, 0x8000);
+            cpu.set_a(0, 0x3000);
+            cpu.set_a(1, 0x3100);
+            cpu.set_d(0, if *name == "DIVU.L D1,D0" { 100 } else { 2 });
+            cpu.set_d(1, if *name == "DIVU.L D1,D0" { 7 } else { 3 });
+            cpu.set_d(2, 100);
+            cpu.set_d(3, 50);
+            let exit = cpu.step(&mut bus);
+            assert_eq!(
+                exit,
+                RunExit::Stepped {
+                    cycles: *want as i32
+                },
+                "{name}"
+            );
+        }
     }
 }

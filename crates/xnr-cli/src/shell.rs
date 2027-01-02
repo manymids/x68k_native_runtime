@@ -201,6 +201,14 @@ pub fn cpu_model(text: &str) -> Result<CpuModel, String> {
     })
 }
 
+/// What `--local-mem` has: MiB of the local memory of a 060turbo board.
+pub fn local_mib(text: &str) -> Result<u32, String> {
+    match text.parse::<u32>() {
+        Ok(mib) if xnr_types::LOCAL_MEMORY_SIZES.contains(&mib) => Ok(mib),
+        _ => Err("--local-mem takes 16, 32, 64 or 128 (MiB of a 060turbo board)".to_string()),
+    }
+}
+
 /// What `--ext` has: the engines of X68030 Serenity, `sylvia` and `olivia`, and
 /// the Mercury Unit, `mercury`, apart by commas.
 pub fn extensions(text: &str, hardware: &mut Hardware) -> Result<(), String> {
@@ -290,6 +298,10 @@ fn options<'a>(
             }
             ("--cpu", name) => {
                 hardware.cpu = cpu_model(name)?;
+                continue;
+            }
+            ("--local-mem", number) => {
+                hardware.local_mib = local_mib(number)?;
                 continue;
             }
             ("--ext", names) => {
@@ -564,7 +576,7 @@ pub fn scenario_m3_command(mut args: impl Iterator<Item = String>, usage: &str) 
                 rest.push(flag);
                 continue;
             }
-            "--memory" | "--clock" | "--cpu" | "--ext" => {
+            "--memory" | "--clock" | "--cpu" | "--local-mem" | "--ext" => {
                 rest.extend([flag].into_iter().chain(args.next()));
                 continue;
             }

@@ -628,6 +628,7 @@ fn the_engines_of_serenity_are_there_only_when_mapped() {
         olivia: true,
         mercury: false,
         no_bus_waits: false,
+        local_mib: 0,
     });
     assert_eq!(bus.engines(), (true, true));
     assert_eq!(bus.clock_mhz(), 25);
@@ -646,6 +647,7 @@ fn a_sprite_of_sylvia_is_on_the_picture_after_the_frame() {
         olivia: false,
         mercury: false,
         no_bus_waits: false,
+        local_mib: 0,
     });
     bus.show_screen();
     // A 2 × 2 picture of white at $8000.

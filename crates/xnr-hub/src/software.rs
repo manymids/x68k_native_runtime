@@ -349,7 +349,15 @@ fn read_recipe(game: &str, has: impl Fn(&str) -> bool, disk: String) -> Result<R
     let mut lines = lines.into_iter();
     while let Some(flag) = lines.next() {
         if ![
-            "--path", "--before", "--device", "--memory", "--clock", "--mount", "--cpu", "--ext",
+            "--path",
+            "--before",
+            "--device",
+            "--memory",
+            "--clock",
+            "--mount",
+            "--cpu",
+            "--ext",
+            "--local-mem",
         ]
         .contains(&flag)
         {
@@ -374,7 +382,7 @@ fn read_recipe(game: &str, has: impl Fn(&str) -> bool, disk: String) -> Result<R
             "--device" => recipe.devices.push(value.to_string()),
             "--memory" => recipe.memory_mb = Some(number(1, 12)?),
             "--clock" => recipe.clock_mhz = Some(number(10, 100)?),
-            "--cpu" | "--ext" => recipe
+            "--cpu" | "--ext" | "--local-mem" => recipe
                 .machine
                 .extend([flag.to_string(), value.trim().to_string()]),
             _ => {

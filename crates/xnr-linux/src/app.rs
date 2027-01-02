@@ -14,7 +14,7 @@ use crate::child::{self, Message};
 use crate::keys::{self, Keys};
 use crate::x11::{Display, Event};
 
-const USAGE: &str = "usage: xnr-window [--xnr PATH] [--games FOLDER] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040] [--ext sylvia,olivia,mercury] [--size WIDTHxHEIGHT] [--shot FILE.ppm --frames N] [--play GAME | --run ARGUMENTS OF xnr play...]";
+const USAGE: &str = "usage: xnr-window [--xnr PATH] [--games FOLDER] [--memory 1-12] [--clock 10-100] [--cpu 68000|68ec030|68ec030+fpu|68030|68040|68060|060turbo] [--local-mem 16|32|64|128] [--ext sylvia,olivia,mercury] [--size WIDTHxHEIGHT] [--shot FILE.ppm --frames N] [--play GAME | --run ARGUMENTS OF xnr play...]";
 
 /// What the user asked for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -44,7 +44,7 @@ fn read_options(words: &[String]) -> Option<Options> {
         match words[at].as_str() {
             "--xnr" => options.xnr = Some(PathBuf::from(value)),
             "--games" => options.games = Some(PathBuf::from(value)),
-            "--memory" | "--clock" | "--cpu" | "--ext" => {
+            "--memory" | "--clock" | "--cpu" | "--local-mem" | "--ext" => {
                 options.machine.push(words[at].clone());
                 options.machine.push(value);
             }
