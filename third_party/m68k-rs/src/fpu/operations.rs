@@ -391,11 +391,18 @@ impl CpuCore {
                     _ => return 0,
                 }
                 let mut next = values.iter();
+                // XNR: the 68060 keeps only the bits that its FPCR and FPSR
+                // have (MC68060UM 6.1.2, 6.1.3).
+                let (fpcr_bits, fpsr_bits) = if self.is_060() {
+                    (0x0000_FFF0, 0x0FFF_FFF8)
+                } else {
+                    (u32::MAX, u32::MAX)
+                };
                 if ctrl_sel & 0x4 != 0 {
-                    self.fpcr = *next.next().unwrap();
+                    self.fpcr = *next.next().unwrap() & fpcr_bits;
                 }
                 if ctrl_sel & 0x2 != 0 {
-                    self.fpsr = *next.next().unwrap();
+                    self.fpsr = *next.next().unwrap() & fpsr_bits;
                 }
                 if ctrl_sel & 0x1 != 0 {
                     self.fpiar = *next.next().unwrap();

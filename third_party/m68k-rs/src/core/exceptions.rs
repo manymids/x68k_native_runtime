@@ -344,21 +344,39 @@ impl CpuCore {
             CpuType::M68060 => {
                 // XNR: the frame of the 68060 extension of Musashi, which
                 // keeps the 020 form here: format $A (16 words), PC, the
-                // fault address and the special status word.
+                // fault address and the special status word. The writes go
+                // through the MMU; one that faults is a double fault, and
+                // the CPU halts where it was.
                 let ssw = 0x0100 | fc | if write { 0 } else { 0x40 } | 0x20;
-                self.push_16_raw(bus, 0);
-                self.push_16_raw(bus, 0);
-                self.push_32_raw(bus, 0); // data output buffer
-                self.push_16_raw(bus, 0);
-                self.push_16_raw(bus, 0);
-                self.push_32_raw(bus, address); // data cycle fault address
-                self.push_16_raw(bus, 0); // stage B
-                self.push_16_raw(bus, 0); // stage C
-                self.push_16_raw(bus, ssw as u16);
-                self.push_16_raw(bus, 0);
-                self.push_16_raw(bus, 0xA000 | ((vector::ADDRESS_ERROR as u16) << 2));
-                self.push_32_raw(bus, self.ppc);
-                self.push_16_raw(bus, old_sr);
+                let frame: [(bool, u32); 13] = [
+                    (false, 0),
+                    (false, 0),
+                    (true, 0), // data output buffer
+                    (false, 0),
+                    (false, 0),
+                    (true, address), // data cycle fault address
+                    (false, 0),      // stage B
+                    (false, 0),      // stage C
+                    (false, u32::from(ssw)),
+                    (false, 0),
+                    (false, 0xA000 | ((vector::ADDRESS_ERROR) << 2)),
+                    (true, self.ppc),
+                    (false, u32::from(old_sr)),
+                ];
+                let was = self.exception_processing;
+                self.exception_processing = true;
+                for (long, value) in frame {
+                    if long {
+                        self.push_32(bus, value);
+                    } else {
+                        self.push_16(bus, value as u16);
+                    }
+                    if self.stopped != 0 {
+                        self.exception_processing = was;
+                        return 0;
+                    }
+                }
+                self.exception_processing = was;
             }
             _ => {
                 // TODO: 68020+ address error stack frames (format A/B/7 variants) are not yet

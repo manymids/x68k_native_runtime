@@ -60,6 +60,7 @@ def fx80():
 def m40_state():
     fpcr = r.getrandbits(32) & (0x0000FFF0 if r.random() < 0.5 else 0xFFFFFFFF)
     v = [r.getrandbits(32), r.getrandbits(32), tt40(), tt40(), tt40(), tt40(), r.getrandbits(32), fpcr, r.getrandbits(32), r.getrandbits(32)]
+    if M60F: v[7] &= 0x0000FFF0; v[8] &= 0x0FFFFFF8   # 68060 の FPCR と FPSR にはこのビットしかない (MC68060UM 6.1)
     for _ in range(8): v += fx80()
     return v
 

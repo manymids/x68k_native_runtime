@@ -56,6 +56,7 @@ def fx80():
 def m40_state():
     fpcr = r.getrandbits(32) & (0x0000FFF0 if r.random() < 0.5 else 0xFFFFFFFF)
     v = [r.getrandbits(32), r.getrandbits(32), tt40(), tt40(), tt40(), tt40(), r.getrandbits(32), fpcr, r.getrandbits(32), r.getrandbits(32)]
+    if M60: v[7] &= 0x0000FFF0; v[8] &= 0x0FFFFFF8   # 68060 の FPCR と FPSR にはこのビットしかない (MC68060UM 6.1)
     for _ in range(8): v += fx80()
     if M60: v += [r.getrandbits(32), r.getrandbits(32)]   # PCR, BUSCR
     return v
@@ -205,4 +206,6 @@ for n, lst in sorted(bad.items(), key=lambda kv: -len(kv[1]))[:int(os.environ.ge
     t, x, y, d = lst[0]
     print('%-22s %4d  diff=%s' % (n, len(lst), ','.join(sorted(set(d), key=d.index))[:60]))
     if os.environ.get('V'):
-        print('   in :', t); print('   mus:', x); print('   goo:', y)
+        print('   in :', t); print('   mus:', x); print('   xnr:', y)
+    if os.environ.get('OPS'):
+        print('   ops:', ' '.join(e[0].split()[38 + X] if len(e[0].split()) > 38 + X else '?' for e in lst[:20]))
