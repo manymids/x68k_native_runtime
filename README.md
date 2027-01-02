@@ -143,6 +143,73 @@ vms:
 
 `{work}`, `{out}` and `{vm}` in `command`, `cwd` and `env` stand for the VM's work folder, its snapshots folder and its id. The hub then maps its services to `arcl_*` calls: `vm.run_frames` → `arcl_run`, `vm.screen.capture` → `arcl_screenshot`, `vm.console.read` → `arcl_console_read`, `vm.input.*` → `arcl_key`/`arcl_type`/`arcl_joypad`/`arcl_mouse`/`arcl_clear_input`, `vm.state.save/load` → named slots; `vm.wait_until`, `vm.act` and saving for `env.vm.stop`/`env.vm.resume` are built from several calls. The new service `vm.arcl.call {vm, tool, args}` (capability `vm.arcl`, which `vm.*` does not cover: an env lists it by name) calls any tool of the server, machine-specific ones too. `vm.app.run`, `vm.file.*`, `vm.abi.*`, recording and live play in the page are refused as unsupported for backend arcl. Details, and what a hub needs from `arcl_link` to join two machines, are in [docs/hub.md](docs/hub.md).
 
+## Examples
+
+[examples](examples/) holds X68000 programs written in C, with their source. Every picture was taken from the program running in XNR.
+
+### City drive ([examples/city_drive](examples/city_drive/))
+
+<img src="examples/screenshots/city_drive.png" width="256" height="256" alt="A red car in a city at dusk, seen from behind"> <img src="examples/screenshots/city_drive_orbit.png" width="256" height="256" alt="The car turning at a crossing, seen from the front">
+
+A 3D demo of a car racing through a city at dusk. The 22 other cars obey the signals and keep their distance. Olivia draws the city and the cars; Sylvia draws the glow of the lamps and lights, their reflections on the wet road, and the tachometer.
+
+It drives by itself until you press an arrow key. Z: handbrake, A: back to automatic, SPACE: change the view, ESC: quit.
+
+### Jet flight ([examples/flight_demo](examples/flight_demo/))
+
+<img src="examples/screenshots/flight_demo.png" width="256" height="256" alt="A fighter and its wingman over the sea, seen from behind"> <img src="examples/screenshots/flight_demo_outside.png" width="256" height="256" alt="The fighter over a runway and a town, seen from outside">
+
+A 3D demo of a fighter flying over sea, mountains and an air base. Olivia draws the land, the aircraft and the clouds; Sylvia draws the sunlight, the exhaust flames and the instruments.
+
+It flies by itself until you press an arrow key. A: back to automatic, SPACE: change the view, ESC: quit.
+
+### More examples
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/serenity_demo.png" width="256" height="256" alt="A ringed planet among points of light">
+
+**Olivia and Sylvia together** ([serenity_demo](examples/serenity_demo/))<br>Olivia draws the planet and the floor, Sylvia the points of light around them, which hide behind the planet. SPACE shows only one of the two engines.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/sylvia_demo.png" width="256" height="256" alt="Colored balls of many sizes and angles">
+
+**Counting sprites** ([sylvia_demo](examples/sylvia_demo/))<br>Add scaled and rotated sprites, up to 256, and watch the speed. With the argument `BENCH` it prints a table of measurements.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/serenity_lib.png" width="256" height="256" alt="An island with a lighthouse, and boats">
+
+**The serenity library** ([serenity_lib](examples/serenity_lib/))<br>A C library for using Olivia and Sylvia without touching their registers, with a sample. Every example but shooter uses it.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/shooter.png" width="256" height="256" alt="A small ship shooting at green enemies">
+
+**A template for a game** ([shooter](examples/shooter/))<br>A small shooter that uses only what a standard X68000 has, no extension. It runs on a 68000 at 10 MHz. Move with the arrow keys or a joystick, shoot with SPACE.
+
+</td>
+</tr>
+</table>
+
+### Running the examples
+
+To build them you need [elf2x68k](https://github.com/yunkya2/elf2x68k), and bash and Python 3 for its linker (from MSYS2, for example). Build the Windows app first, then say where the compiler and MSYS2 are.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File examples/city_drive/build.ps1 -Run -Toolchain C:\elf2x68k\m68k-xelf\bin -Msys C:\msys64
+```
+
+Without `-Run` it only builds. The pictures were taken on a 68030 at 25 MHz (shooter: a 68000 at 10 MHz). The FPS on the screen does not count the time Olivia and Sylvia themselves need to draw.
+
 ## Fonts
 
 A compatible font is built in. To see the original letter shapes, use a CGROM dumped from your own machine: put it at `games/cgrom.dat` for the apps, or give it with `--cgrom` on the command line.

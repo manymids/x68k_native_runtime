@@ -125,6 +125,73 @@ target/release/xnr-hub --env demo ui
 
 Hub の VM は、`xnr worker` の代わりに ARCL v0.6 の MCP サーバー(TOWNS、MSX の openMSX、PC-98、goose、arcl_windows_x68k、`xnr mcp`)でも動かせます。`env.yaml` の VM に `backend: {kind: arcl, command: [...]}` を書くと、`vm.run_frames` は `arcl_run` に、`vm.screen.capture` は `arcl_screenshot` に、というように置き換わり、機種だけのツールは新しいサービス `vm.arcl.call`(権限 `vm.arcl`。`vm.*` には含まれないので、env に名前で書きます)で呼べます。書き方と対応表は [docs/hub.md](docs/hub.md) の「ARCL の機種をつなぐ」にあります。
 
+## サンプル
+
+[examples](examples/) に、C で書いた X68000 のプログラムがソース付きで入っています。画面はどれも XNR で動かして撮ったものです。
+
+### 街を走る車([examples/city_drive](examples/city_drive/))
+
+<img src="examples/screenshots/city_drive.png" width="256" height="256" alt="夕暮れの街を走る赤い車を後ろから見た画面"> <img src="examples/screenshots/city_drive_orbit.png" width="256" height="256" alt="交差点を曲がる車を斜め前から見た画面">
+
+夕暮れの市街地を車で走る 3D デモです。ほかの車 22 台が信号と車間を守って走ります。街と車は Olivia、街灯やライトの光、ぬれた路面への映りこみ、回転計は Sylvia で描いています。
+
+はじめは自動で走り、矢印キーを押すと手動になります。Z: サイドブレーキ、A: 自動に戻す、SPACE: 視点の切り替え、ESC: 終了。
+
+### 戦闘機の飛行([examples/flight_demo](examples/flight_demo/))
+
+<img src="examples/screenshots/flight_demo.png" width="256" height="256" alt="僚機と並んで海の上を飛ぶ戦闘機を後ろから見た画面"> <img src="examples/screenshots/flight_demo_outside.png" width="256" height="256" alt="滑走路と町の上を飛ぶ戦闘機を外から見た画面">
+
+海、山、基地の上を飛ぶ 3D デモです。地形、機体、雲は Olivia、太陽の光、噴射の炎、計器は Sylvia で描いています。
+
+はじめは自動で飛び、矢印キーを押すと手動になります。A: 自動に戻す、SPACE: 視点の切り替え、ESC: 終了。
+
+### そのほか
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/serenity_demo.png" width="256" height="256" alt="輪のある惑星と光の粒の画面">
+
+**Olivia と Sylvia の組み合わせ**([serenity_demo](examples/serenity_demo/))<br>惑星と床は Olivia、まわりの光の粒は Sylvia です。粒は惑星の後ろに入ると隠れます。SPACE で片方だけの表示に切り替わります。
+
+</td>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/sylvia_demo.png" width="256" height="256" alt="大きさと向きの違う色付きの玉が散らばる画面">
+
+**スプライトの枚数を測る**([sylvia_demo](examples/sylvia_demo/))<br>拡大縮小と回転をするスプライトを、1 枚ずつ最大 256 枚まで増やして速さを見ます。`BENCH` を付けて動かすと計測の表が出ます。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/serenity_lib.png" width="256" height="256" alt="灯台のある島と船の画面">
+
+**serenity ライブラリ**([serenity_lib](examples/serenity_lib/))<br>Olivia と Sylvia をレジスターに触らずに使う C のライブラリと、そのサンプルです。shooter のほかのサンプルは、どれもこれを使っています。
+
+</td>
+<td width="50%" valign="top">
+
+<img src="examples/screenshots/shooter.png" width="256" height="256" alt="自機が緑色の敵を撃つシューティングの画面">
+
+**ゲームのひな形**([shooter](examples/shooter/))<br>拡張を使わず、標準の X68000 の機能だけで作った小さなシューティングです。10 MHz の 68000 で動きます。矢印キーかジョイスティックで動き、SPACE で撃ちます。
+
+</td>
+</tr>
+</table>
+
+### サンプルの動かし方
+
+ビルドには [elf2x68k](https://github.com/yunkya2/elf2x68k) と、そのリンクに要る bash と Python 3(MSYS2 など)が要ります。先に Windows アプリを作り、コンパイラーと MSYS2 の場所を指定して動かします。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File examples/city_drive/build.ps1 -Run -Toolchain C:\elf2x68k\m68k-xelf\bin -Msys C:\msys64
+```
+
+`-Run` を外すとビルドだけをします。画面はどれも 68030、25 MHz で撮りました(shooter だけは 68000、10 MHz)。画面の FPS には、Olivia と Sylvia 自身が描く時間は入っていません。
+
 ## フォント
 
 互換フォントを内蔵しています。本物の文字の形で表示したいときは、ご自分の実機から取り出した CGROM を、アプリでは `games/cgrom.dat` に置き、コマンドラインでは `--cgrom` で指定します。
